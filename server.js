@@ -20,6 +20,12 @@ const db = new sqlite3.Database("./app_full.db", (err) => {
   }
 });
 
+db.configure("busyTimeout", 5000);  // รอได้สูงสุด 5 วิถ้า DB ถูกล็อก
+db.run("PRAGMA journal_mode = WAL;");   // เปิด WAL mode ป้องกัน DB lock
+db.run("PRAGMA foreign_keys = ON;");    // บังคับใช้ foreign key constraint
+
+
+
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
@@ -120,7 +126,7 @@ app.get("/logout", (req, res) => {
     if (err) return res.redirect("/");
     // ให้ตรงกับชื่อคุกกี้ที่ตั้งไว้ (sid)
     res.clearCookie("sid");
-    res.redirect("/login.html");
+    res.redirect("/index.html");
   });
 });
 
@@ -791,6 +797,63 @@ app.put("/api/owner/rooms/:id", requireOwner, (req, res) => {
     runUpdate();
   }
 });
+
+// DELETE /api/owner/tenants/:id - ลบผู้เช่า
+app.delete("/api/owner/tenants/:id", requireOwner, (req, res) => {
+  const { id } = req.params;
+
+  db.serialize(() => {
+    // 1) ดึง room_id ของผู้เช่า
+    db.get("SELECT room_id FROM users WHERE id = ? AND role='tenant'", [id], (err, row) => {
+      if (err) {
+        console.error("DB error:", err);
+        return res.status(500).json({ success: false, error: "DB error" });
+      }
+      if (!row) {
+        return res.status(404).json({ success: false, error: "Tenant not found" });
+      }
+
+      const roomId = row.room_id;
+
+      // 2) ลบข้อมูลที่อ้างอิงก่อน (ป้องกัน foreign key error)
+      db.run("DELETE FROM leases WHERE tenant_id=?", [id], (err2) => {
+        if (err2) console.error("Delete leases error:", err2);
+      });
+      db.run("DELETE FROM payments WHERE tenant_id=?", [id], (err3) => {
+        if (err3) console.error("Delete payments error:", err3);
+      });
+      db.run("DELETE FROM maintenance_requests WHERE tenant_id=?", [id], (err4) => {
+        if (err4) console.error("Delete maintenance error:", err4);
+      });
+
+      // 3) ลบผู้เช่า
+      db.run("DELETE FROM users WHERE id=? AND role='tenant'", [id], function (err5) {
+        console.log("Try delete tenant id:", id, "changes:", this.changes, "err:", err5);
+
+        if (err5) {
+          console.error("Delete error:", err5);
+          return res.status(500).json({ success: false, error: "Delete failed" });
+        }
+        if (this.changes === 0) {
+          return res.status(404).json({ success: false, error: "Tenant not found or role mismatch" });
+        }
+
+        // 4) อัปเดตห้องให้ว่างถ้ามีการลบสำเร็จ
+        if (roomId) {
+          db.run("UPDATE rooms SET status='vacant' WHERE id=?", [roomId], (err6) => {
+            if (err6) console.error("Update room error:", err6);
+          });
+        }
+
+        // 5) ส่ง response กลับ
+        res.json({ success: true });
+      });
+    });
+  });
+});
+
+
+
 
 // Simple rooms list for select controls (all rooms)
 app.get("/api/owner/rooms/simple", requireOwner, (req, res) => {

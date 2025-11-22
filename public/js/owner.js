@@ -230,6 +230,7 @@ async function fetchTenantsFromAPI() {
         <button class="icon-btn move-room"      title="ย้ายห้อง"     data-id="${t.id}" data-room="${t.roomId||''}"><i class="fa-solid fa-right-left"></i></button>
         <button class="icon-btn move-out"       title="ย้ายออก"      data-id="${t.id}"><i class="fa-solid fa-door-open"></i></button>
         <button class="icon-btn view-bills"     title="ประวัติบิล"   data-id="${t.id}"><i class="fa-solid fa-file-invoice-dollar"></i></button>
+        <button class="icon-btn delete-tenant"  title="ลบผู้เช่า"   data-id="${t.id}"><i class="fa-solid fa-trash"></i></button>
       `;
 
       tr.append(tdRoom, tdTenant, tdPhone, tdAction);
@@ -280,6 +281,24 @@ async function fetchRoomsFromAPI() {
     console.error(err);
   }
 }
+
+async function deleteTenant(id) {
+    try {
+      const res = await fetch(`/api/owner/tenants/${id}`, { method: "DELETE" });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        alert("ลบผู้เช่าสำเร็จ");
+        fetchTenantsFromAPI && fetchTenantsFromAPI();
+        fetchRoomsFromAPI && fetchRoomsFromAPI();
+        updateDashboard && updateDashboard();
+      } else {
+        throw new Error(json.error || "ลบผู้เช่าไม่สำเร็จ");
+      }
+    } catch (err) {
+      console.error("Delete tenant error:", err);
+      alert(err.message || "เกิดข้อผิดพลาดในการลบผู้เช่า");
+    }
+  }
 
 /* ---------- announcements ---------- */
 async function loadAnnouncementRooms() {
@@ -1132,6 +1151,7 @@ document.getElementById("nav-announcements")?.addEventListener("click", () => {
       }
     });
   }
+  
 
   async function deleteContract(contractId) {
     try {
@@ -1148,6 +1168,7 @@ document.getElementById("nav-announcements")?.addEventListener("click", () => {
       alert(`เกิดข้อผิดพลาด: ${error.message}`);
     }
   }
+  
 
   if (annForm) annForm.addEventListener("submit", handleAnnouncementSubmit);
 
@@ -1337,8 +1358,16 @@ document.addEventListener("DOMContentLoaded", () => {
       if (btn.classList.contains("move-room"))   return openMoveRoomModal(id, btn.dataset.room || null);
       if (btn.classList.contains("move-out"))    return openMoveOutModal(id);
       if (btn.classList.contains("view-bills"))  return openBillsModal(id);
+
+      // ✅ เพิ่มตรงนี้
+      if (btn.classList.contains("delete-tenant")) {
+        if (confirm("คุณแน่ใจหรือไม่ว่าต้องการลบผู้เช่านี้?")) {
+          deleteTenant(id);
+        }
+      }
     });
   }
+
 });
 
 
