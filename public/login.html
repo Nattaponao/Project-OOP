@@ -66,6 +66,22 @@
       font-size: 0.9rem;
       color: #777;
     }
+    button.back-btn {
+    width: 100%;
+    padding: 0.7rem;
+    background-color: #6c757d;
+    color: white;
+    border: none;
+    font-size: 1rem;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 0.3s ease;
+    margin-top: 0.6rem;
+  }
+    button.back-btn:hover {
+    background-color: #545b62;
+  }
+
   </style>
 </head>
 <body>
@@ -80,6 +96,11 @@
 
       <button type="submit">เข้าสู่ระบบ</button>
     </form>
+    <!-- ปุ่มย้อนกลับ -->
+    <button type="button" class="back-btn" onclick="window.location.href='index.html'">
+  ย้อนกลับ
+</button>
+
     <p id="error-message" class="error"></p>
     <div class="footer">
       หากลืมรหัสผ่าน โปรดติดต่อเจ้าของหอพัก

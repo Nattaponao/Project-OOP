@@ -20,11 +20,9 @@ const db = new sqlite3.Database("./app_full.db", (err) => {
   }
 });
 
-db.configure("busyTimeout", 5000);  // รอได้สูงสุด 5 วิถ้า DB ถูกล็อก
-db.run("PRAGMA journal_mode = WAL;");   // เปิด WAL mode ป้องกัน DB lock
-db.run("PRAGMA foreign_keys = ON;");    // บังคับใช้ foreign key constraint
-
-
+db.configure("busyTimeout", 5000); // รอได้สูงสุด 5 วิถ้า DB ถูกล็อก
+db.run("PRAGMA journal_mode = WAL;"); // เปิด WAL mode ป้องกัน DB lock
+db.run("PRAGMA foreign_keys = ON;"); // บังคับใช้ foreign key constraint
 
 app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
@@ -63,21 +61,24 @@ const storage = multer.diskStorage({
   filename: function (req, file, cb) {
     const paymentId = req.body.paymentId || "unknown";
     const ext = path.extname(file.originalname || "").toLowerCase();
-    const base = path.basename(file.originalname || "slip", ext).replace(/[^\w.-]/g, "_");
+    const base = path
+      .basename(file.originalname || "slip", ext)
+      .replace(/[^\w.-]/g, "_");
     cb(null, `${Date.now()}_${paymentId}_${base}${ext}`);
-  }
+  },
 });
 
 function fileFilter(req, file, cb) {
   const ok = ["image/jpeg", "image/png", "application/pdf"];
-  if (!ok.includes(file.mimetype)) return cb(new Error("Only JPG/PNG/PDF allowed"), false);
+  if (!ok.includes(file.mimetype))
+    return cb(new Error("Only JPG/PNG/PDF allowed"), false);
   cb(null, true);
 }
 
 const upload = multer({
   storage,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
-  fileFilter
+  fileFilter,
 });
 
 function hashPassword(password) {
@@ -215,7 +216,10 @@ app.get("/api/tenant/dashboard", requireLogin, (req, res) => {
         WHERE tenant_id = ? AND status != 'completed'`;
       db.get(maintenanceSql, [tenantId], (err, row) => {
         if (err) return reject(err);
-        dashboardData.maintenance = row || { pending_count: 0, in_progress_count: 0 };
+        dashboardData.maintenance = row || {
+          pending_count: 0,
+          in_progress_count: 0,
+        };
         resolve();
       });
     })
@@ -236,58 +240,59 @@ app.get("/api/tenant/dashboard", requireLogin, (req, res) => {
   dbPromises.push(
     new Promise((resolve, reject) => {
       // --- แทนที่บล็อค roomSql + utilitiesSql เดิมทั้งหมดใน /api/tenant/dashboard ---
-const roomSql = `SELECT r.rent FROM rooms r JOIN users u ON u.room_id = r.id WHERE u.id = ?`;
-db.get(roomSql, [tenantId], (err, roomRow) => {
-  if (err) return reject(err);
-  const room_rent = roomRow ? roomRow.rent : 0;
+      const roomSql = `SELECT r.rent FROM rooms r JOIN users u ON u.room_id = r.id WHERE u.id = ?`;
+      db.get(roomSql, [tenantId], (err, roomRow) => {
+        if (err) return reject(err);
+        const room_rent = roomRow ? roomRow.rent : 0;
 
-  // เดิมเราเคยคูณ 4.1 แล้วเขียนทับ amount ตรงนี้ → เลิกทำ
-  // ถ้าต้องมี fallback ให้ดึง utilities มาใช้ประกอบ “แสดงผล” ได้ แต่ไม่ทับ amount
-  const utilitiesSql = `SELECT water_fee, elec_usage FROM utilities WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1`;
-  db.get(utilitiesSql, [tenantId], (err2, utilRow) => {
-    if (err2) return reject(err2);
+        // เดิมเราเคยคูณ 4.1 แล้วเขียนทับ amount ตรงนี้ → เลิกทำ
+        // ถ้าต้องมี fallback ให้ดึง utilities มาใช้ประกอบ “แสดงผล” ได้ แต่ไม่ทับ amount
+        const utilitiesSql = `SELECT water_fee, elec_usage FROM utilities WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1`;
+        db.get(utilitiesSql, [tenantId], (err2, utilRow) => {
+          if (err2) return reject(err2);
 
-    // แตก note จาก payment (ถ้ามี) เพื่อโชว์ breakdown
-    let note = {};
-    try { note = JSON.parse(dashboardData.payment?.note || "{}"); } catch {}
+          // แตก note จาก payment (ถ้ามี) เพื่อโชว์ breakdown
+          let note = {};
+          try {
+            note = JSON.parse(dashboardData.payment?.note || "{}");
+          } catch {}
 
-    if (dashboardData.payment) {
-      // ใช้ยอดสุดท้ายจาก payments.amount อย่างเดียว ไม่คำนวณใหม่/ไม่เขียนทับ
-      dashboardData.payment = {
-        id: dashboardData.payment.id,
-        status: dashboardData.payment.status,
-        due_date: dashboardData.payment.due_date,
-        amount: dashboardData.payment.amount,  // ← ยอดตรงกับ owner
-        breakdown: {
-          rent: room_rent,
-          water_total: note.water_total ?? (utilRow?.water_fee ?? 0),
-          elec_total:  note.elec_total  ?? 0,     // ไม่คูณ 4.1 อีก
-          others:      note.others      ?? 0
-        }
-      };
-    } else {
-      // fallback: ยังไม่มีแถว payment เดือนนี้ → คำนวณประมาณการเพื่อแสดงคร่าว ๆ เท่านั้น
-      const water_bill = utilRow?.water_fee ?? 0;
-      const electricity_bill = 0; // เลิกคูณ 4.1 ที่นี่
-      const estimated = room_rent + water_bill + electricity_bill;
+          if (dashboardData.payment) {
+            // ใช้ยอดสุดท้ายจาก payments.amount อย่างเดียว ไม่คำนวณใหม่/ไม่เขียนทับ
+            dashboardData.payment = {
+              id: dashboardData.payment.id,
+              status: dashboardData.payment.status,
+              due_date: dashboardData.payment.due_date,
+              amount: dashboardData.payment.amount, // ← ยอดตรงกับ owner
+              breakdown: {
+                rent: room_rent,
+                water_total: note.water_total ?? utilRow?.water_fee ?? 0,
+                elec_total: note.elec_total ?? 0, // ไม่คูณ 4.1 อีก
+                others: note.others ?? 0,
+              },
+            };
+          } else {
+            // fallback: ยังไม่มีแถว payment เดือนนี้ → คำนวณประมาณการเพื่อแสดงคร่าว ๆ เท่านั้น
+            const water_bill = utilRow?.water_fee ?? 0;
+            const electricity_bill = 0; // เลิกคูณ 4.1 ที่นี่
+            const estimated = room_rent + water_bill + electricity_bill;
 
-      dashboardData.payment = {
-        id: null,
-        status: "unpaid (est.)",
-        due_date: null,
-        amount: estimated,
-        breakdown: {
-          rent: room_rent,
-          water_total: water_bill,
-          elec_total: electricity_bill,
-          others: 0
-        }
-      };
-    }
-    resolve();
-  });
-});
-
+            dashboardData.payment = {
+              id: null,
+              status: "unpaid (est.)",
+              due_date: null,
+              amount: estimated,
+              breakdown: {
+                rent: room_rent,
+                water_total: water_bill,
+                elec_total: electricity_bill,
+                others: 0,
+              },
+            };
+          }
+          resolve();
+        });
+      });
     })
   );
 
@@ -299,8 +304,7 @@ db.get(roomSql, [tenantId], (err, roomRow) => {
     });
 });
 
-app.use('/contracts', express.static(path.join(__dirname, 'contracts')));
-
+app.use("/contracts", express.static(path.join(__dirname, "contracts")));
 
 app.get("/api/contract-details", requireLogin, (req, res) => {
   if (req.session.user.role !== "tenant") {
@@ -323,7 +327,10 @@ app.get("/api/contract-details", requireLogin, (req, res) => {
     LIMIT 1
   `;
   db.get(sql, [tenantId], (err, row) => {
-    if (err) return res.status(500).json({ error: "เกิดข้อผิดพลาดในการดึงข้อมูลสัญญา" });
+    if (err)
+      return res
+        .status(500)
+        .json({ error: "เกิดข้อผิดพลาดในการดึงข้อมูลสัญญา" });
     if (!row) return res.status(404).json({ error: "ไม่พบข้อมูลสัญญาเช่า" });
     res.json(row);
   });
@@ -343,51 +350,66 @@ app.get("/api/billing-details", requireLogin, (req, res) => {
     ORDER BY due_date DESC LIMIT 1`;
 
   db.get(paySql, [tenantId], (err, payRow) => {
-    if (err) return res.status(500).json({ error: "Failed to fetch billing details" });
+    if (err)
+      return res.status(500).json({ error: "Failed to fetch billing details" });
 
     // 2) ดึงค่าเช่า เพื่อโชว์ breakdown
     const roomSql = `SELECT r.rent FROM rooms r JOIN users u ON u.room_id = r.id WHERE u.id = ?`;
     db.get(roomSql, [tenantId], (err2, roomRow) => {
-      if (err2) return res.status(500).json({ error: "Failed to fetch billing details" });
+      if (err2)
+        return res
+          .status(500)
+          .json({ error: "Failed to fetch billing details" });
       const rent = roomRow?.rent || 0;
 
       if (payRow) {
-  let note = {};
-  try { note = JSON.parse(payRow?.note || "{}"); } catch {}
-  return res.json({
-    room_rent: rent,
-    water_bill: note.water_total ?? 0,
-    electricity_bill: note.elec_total ?? 0,
-    others: note.others ?? 0,
-    total_amount: payRow.amount,
-    status: payRow.status,
-    payment_id: payRow.id
-  });
-}
+        let note = {};
+        try {
+          note = JSON.parse(payRow?.note || "{}");
+        } catch {}
+        return res.json({
+          room_rent: rent,
+          water_bill: note.water_total ?? 0,
+          electricity_bill: note.elec_total ?? 0,
+          others: note.others ?? 0,
+          total_amount: payRow.amount,
+          status: payRow.status,
+          payment_id: payRow.id,
+        });
+      }
 
       // 3) fallback: ไม่มี payments → คำนวณคร่าว ๆ จาก utilities แบบไม่คูณ 4.1 อีก
       const utilitiesSql = `SELECT water_fee, elec_usage FROM utilities WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 1`;
-db.get(utilitiesSql, [tenantId], (err3, utilRow) => {
-  if (err3) return res.status(500).json({ error: "Failed to fetch billing details" });
-  const water_bill = utilRow?.water_fee || 0;
-  const elec_usage = utilRow?.elec_usage || 0;
-  const rateSql = `SELECT electricity_rate_per_unit FROM utility_rates ORDER BY effective_from DESC LIMIT 1`;
-  db.get(rateSql, [], (errRate, rateRow) => {
-    if (errRate) return res.status(500).json({ error: "Failed to fetch billing details" });
-    const elecRate = (rateRow && typeof rateRow.electricity_rate_per_unit === 'number') ? rateRow.electricity_rate_per_unit : BILL_ELEC_RATE;
-    const electricity_bill = elec_usage * elecRate;
-    const total_amount = rent + water_bill + electricity_bill;
-    res.json({
-      room_rent: rent,
-      water_bill,
-      electricity_bill,
-      others: 0,
-      total_amount,
-      status: "unpaid (est.)",
-      payment_id: null
-    });
-  });
-});
+      db.get(utilitiesSql, [tenantId], (err3, utilRow) => {
+        if (err3)
+          return res
+            .status(500)
+            .json({ error: "Failed to fetch billing details" });
+        const water_bill = utilRow?.water_fee || 0;
+        const elec_usage = utilRow?.elec_usage || 0;
+        const rateSql = `SELECT electricity_rate_per_unit FROM utility_rates ORDER BY effective_from DESC LIMIT 1`;
+        db.get(rateSql, [], (errRate, rateRow) => {
+          if (errRate)
+            return res
+              .status(500)
+              .json({ error: "Failed to fetch billing details" });
+          const elecRate =
+            rateRow && typeof rateRow.electricity_rate_per_unit === "number"
+              ? rateRow.electricity_rate_per_unit
+              : BILL_ELEC_RATE;
+          const electricity_bill = elec_usage * elecRate;
+          const total_amount = rent + water_bill + electricity_bill;
+          res.json({
+            room_rent: rent,
+            water_bill,
+            electricity_bill,
+            others: 0,
+            total_amount,
+            status: "unpaid (est.)",
+            payment_id: null,
+          });
+        });
+      });
     });
   });
 });
@@ -421,7 +443,8 @@ app.post(
       }
       if (this.changes === 0) {
         return res.status(404).json({
-          error: "Payment not found or you do not have permission to update it.",
+          error:
+            "Payment not found or you do not have permission to update it.",
         });
       }
       res.json({
@@ -434,21 +457,16 @@ app.post(
 );
 
 const BILL_WATER_RATE = 18; // อัตราค่าน้ำ/หน่วย (บาท)  [ต้องตรงกับหน้าเว็บ]
-const BILL_ELEC_RATE  = 8;  // 
-
-
+const BILL_ELEC_RATE = 8; //
 
 // ===== Booking endpoints =====
 
-
 // Convert a booking to a tenant (generate temp password, optional room assignment)
-
-
 
 // Public: รับคำขอจากหน้าเว็บ
 const bookingLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,  // 15 นาที
-  max: 30,                   // ไม่เกิน 30 ครั้ง/ไอพี/ช่วงเวลา
+  windowMs: 15 * 60 * 1000, // 15 นาที
+  max: 30, // ไม่เกิน 30 ครั้ง/ไอพี/ช่วงเวลา
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -456,7 +474,7 @@ const bookingLimiter = rateLimit({
 app.post("/api/public/bookings", bookingLimiter, (req, res) => {
   const b = req.body || {};
   const required = ["fullName", "phone", "email", "roomType", "moveIn"];
-  
+
   for (const k of required) {
     if (!b[k] || !String(b[k]).trim()) {
       return res.status(400).json({ success: false, error: `missing_${k}` });
@@ -492,14 +510,20 @@ app.post("/api/public/bookings", bookingLimiter, (req, res) => {
     (b.contactTime || "").trim(),
     (b.note || "").trim(),
     b.consent ? 1 : 0,
-    (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").toString(),
-    (req.headers["user-agent"] || "").toString()
+    (
+      req.headers["x-forwarded-for"] ||
+      req.socket.remoteAddress ||
+      ""
+    ).toString(),
+    (req.headers["user-agent"] || "").toString(),
   ];
 
   db.run(sql, vals, function (err) {
     if (err) {
       console.error("Insert booking error:", err);
-      return res.status(500).json({ success: false, error: "db_insert_failed" });
+      return res
+        .status(500)
+        .json({ success: false, error: "db_insert_failed" });
     }
     return res.json({ success: true, id: this.lastID });
   });
@@ -509,7 +533,6 @@ app.post("/api/public/bookings", bookingLimiter, (req, res) => {
 
 // Owner: list bookings
 
-
 /* ====== Owner: Accounting & Dashboard ====== */
 const requireOwner = (req, res, next) => {
   if (req.session.user && req.session.user.role === "owner") return next();
@@ -518,8 +541,8 @@ const requireOwner = (req, res, next) => {
 
 // ---- Fixed room types (2 แบบ) ----
 const ROOM_TYPES = {
-  air:         { key: "air",         label: "ห้องแอร์",        rent: 3500 },
-  air_built_in:{ key: "air_built_in",label: "ห้องแอร์บิวท์อิน", rent: 4500 },
+  air: { key: "air", label: "ห้องแอร์", rent: 3500 },
+  air_built_in: { key: "air_built_in", label: "ห้องแอร์บิวท์อิน", rent: 4500 },
 };
 
 function resolveRoomType(input) {
@@ -532,16 +555,15 @@ function resolveRoomType(input) {
   return null;
 }
 
-
 app.get("/api/owner/dashboard", requireOwner, (req, res) => {
   const queries = {
-  vacantRooms: `
+    vacantRooms: `
     SELECT COUNT(*) AS count
     FROM rooms r
     LEFT JOIN users u ON u.room_id = r.id AND u.role = 'tenant'
     WHERE u.id IS NULL
   `,
-  overduePayments: `
+    overduePayments: `
   SELECT COUNT(*) AS count
   FROM (
     SELECT p.*
@@ -555,12 +577,11 @@ app.get("/api/owner/dashboard", requireOwner, (req, res) => {
   ) x
 `,
 
-  pendingMaintenance:
-    "SELECT COUNT(*) as count FROM maintenance_requests WHERE status = 'pending'",
-  monthlyIncome:
-    "SELECT SUM(amount) as total FROM payments WHERE status = 'paid' AND strftime('%Y-%m', paid_date) = strftime('%Y-%m', 'now')",
-};
-
+    pendingMaintenance:
+      "SELECT COUNT(*) as count FROM maintenance_requests WHERE status = 'pending'",
+    monthlyIncome:
+      "SELECT SUM(amount) as total FROM payments WHERE status = 'paid' AND strftime('%Y-%m', paid_date) = strftime('%Y-%m', 'now')",
+  };
 
   const results = {};
   let completed = 0;
@@ -616,36 +637,8 @@ app.get("/api/owner/dashboard", requireOwner, (req, res) => {
   }
 });
 
-app.get("/api/owner/tenants", requireOwner, (req, res) => {
-  const { q } = req.query || {};
-  const where = ["u.role = 'tenant'"];
-  const params = [];
 
-  if (q) {
-    where.push("(LOWER(u.name) LIKE LOWER(?) OR LOWER(COALESCE(r.room_number,'')) LIKE LOWER(?))");
-    params.push(`%${q}%`, `%${q}%`);
-  }
 
-  const sql = `
-    SELECT
-      u.id AS id,
-      r.id AS roomId,
-      r.room_number AS roomNumber,
-      u.name,
-      u.phone
-    FROM users u
-    LEFT JOIN rooms r ON u.room_id = r.id
-    WHERE ${where.join(" AND ")}
-    ORDER BY CAST(r.room_number AS INTEGER) ASC, r.room_number ASC, u.name ASC
-  `;
-
-  db.all(sql, params, (err, rows) => {
-    if (err) {
-      return res.status(500).json({ error: "Failed to fetch tenants" });
-    }
-    res.json({ tenants: rows || [] });
-  });
-});
 
 app.get("/api/owner/accounting", requireOwner, (req, res) => {
   const { month, year } = req.query;
@@ -686,30 +679,44 @@ app.get("/api/owner/accounting", requireOwner, (req, res) => {
   db.all(sql, [ym], (err, rows) => {
     if (err) {
       console.error("Database error fetching accounting data:", err.message);
-      return res.status(500).json({ error: "Failed to fetch accounting data." });
+      return res
+        .status(500)
+        .json({ error: "Failed to fetch accounting data." });
     }
     res.json({ accountingData: rows, month: mm, year: yyyy });
   });
 });
 
-
 // List available room types for owner (fixed)
 app.get("/api/owner/room-types", requireOwner, (req, res) => {
   // Prefer DB-backed room types if table exists and has rows; otherwise fallback to constants
-  db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='room_types'", [], (e, tbl) => {
-    if (e) return res.status(500).json({ error: "DB error" });
-    if (!tbl) {
-      // Fallback to in-memory constants
-      return res.json({ types: Object.values(ROOM_TYPES) });
+  db.get(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='room_types'",
+    [],
+    (e, tbl) => {
+      if (e) return res.status(500).json({ error: "DB error" });
+      if (!tbl) {
+        // Fallback to in-memory constants
+        return res.json({ types: Object.values(ROOM_TYPES) });
+      }
+      db.all(
+        "SELECT key, label, base_rent as rent, is_active FROM room_types WHERE ifnull(is_active,1)=1 ORDER BY id ASC",
+        [],
+        (err, rows) => {
+          if (err) return res.status(500).json({ error: "DB error" });
+          if (!rows || rows.length === 0)
+            return res.json({ types: Object.values(ROOM_TYPES) });
+          // Normalize shape to match prior API
+          const types = rows.map((r) => ({
+            key: r.key,
+            label: r.label,
+            rent: r.rent,
+          }));
+          res.json({ types });
+        }
+      );
     }
-    db.all("SELECT key, label, base_rent as rent, is_active FROM room_types WHERE ifnull(is_active,1)=1 ORDER BY id ASC", [], (err, rows) => {
-      if (err) return res.status(500).json({ error: "DB error" });
-      if (!rows || rows.length === 0) return res.json({ types: Object.values(ROOM_TYPES) });
-      // Normalize shape to match prior API
-      const types = rows.map(r => ({ key: r.key, label: r.label, rent: r.rent }));
-      res.json({ types });
-    });
-  });
+  );
 });
 
 // ✅ เพิ่มห้องใหม่ (ตั้งค่าเช่าตามประเภทอัตโนมัติ)
@@ -724,28 +731,42 @@ app.post("/api/owner/rooms", requireOwner, (req, res) => {
     const tp = resolveRoomType(type);
     if (!tp) return res.status(400).json({ error: "ประเภทห้องไม่ถูกต้อง" });
     const sql = `INSERT INTO rooms (room_number, type, rent) VALUES (?,?,?)`;
-    db.run(sql, [room_number, tp.label, tp.rent], function(err){
+    db.run(sql, [room_number, tp.label, tp.rent], function (err) {
       if (err) return res.status(500).json({ error: "DB error" });
-      res.status(201).json({ id: this.lastID, room_number, type: tp.label, rent: tp.rent });
+      res
+        .status(201)
+        .json({ id: this.lastID, room_number, type: tp.label, rent: tp.rent });
     });
   }
 
-  db.get("SELECT name FROM sqlite_master WHERE type='table' AND name='room_types'", [], (e, tbl) => {
-    if (e || !tbl) return fallbackToConstAndInsert();
+  db.get(
+    "SELECT name FROM sqlite_master WHERE type='table' AND name='room_types'",
+    [],
+    (e, tbl) => {
+      if (e || !tbl) return fallbackToConstAndInsert();
 
-    const s = String(type).trim().toLowerCase();
-    db.get(`SELECT label, base_rent FROM room_types WHERE ifnull(is_active,1)=1 AND (lower(key)=? OR lower(label)=?) ORDER BY id LIMIT 1`,
-      [s, s], (err, row) => {
-        if (err) return res.status(500).json({ error: "DB error" });
-        if (!row) return fallbackToConstAndInsert();
-
-        const sql = `INSERT INTO rooms (room_number, type, rent) VALUES (?,?,?)`;
-        db.run(sql, [room_number, row.label, row.base_rent], function(err){
+      const s = String(type).trim().toLowerCase();
+      db.get(
+        `SELECT label, base_rent FROM room_types WHERE ifnull(is_active,1)=1 AND (lower(key)=? OR lower(label)=?) ORDER BY id LIMIT 1`,
+        [s, s],
+        (err, row) => {
           if (err) return res.status(500).json({ error: "DB error" });
-          res.status(201).json({ id: this.lastID, room_number, type: row.label, rent: row.base_rent });
-        });
-      });
-  });
+          if (!row) return fallbackToConstAndInsert();
+
+          const sql = `INSERT INTO rooms (room_number, type, rent) VALUES (?,?,?)`;
+          db.run(sql, [room_number, row.label, row.base_rent], function (err) {
+            if (err) return res.status(500).json({ error: "DB error" });
+            res.status(201).json({
+              id: this.lastID,
+              room_number,
+              type: row.label,
+              rent: row.base_rent,
+            });
+          });
+        }
+      );
+    }
+  );
 });
 
 // Create new room (auto set rent by type)
@@ -753,15 +774,21 @@ app.post("/api/owner/rooms", requireOwner, (req, res) => {
 // Delete room (only if no current tenant)
 app.delete("/api/owner/rooms/:id", requireOwner, (req, res) => {
   const id = req.params.id;
-  db.get(`SELECT 1 FROM users WHERE role='tenant' AND room_id = ?`, [id], (e, row) => {
-    if (e) return res.status(500).json({ error: "DB error" });
-    if (row) return res.status(409).json({ error: "ห้องนี้มีผู้เช่าอยู่ ลบไม่ได้" });
-    db.run(`DELETE FROM rooms WHERE id = ?`, [id], function(err){
-      if (err) return res.status(500).json({ error: "ลบไม่สำเร็จ" });
-      if (this.changes === 0) return res.status(404).json({ error: "ไม่พบห้อง" });
-      res.json({ success: true });
-    });
-  });
+  db.get(
+    `SELECT 1 FROM users WHERE role='tenant' AND room_id = ?`,
+    [id],
+    (e, row) => {
+      if (e) return res.status(500).json({ error: "DB error" });
+      if (row)
+        return res.status(409).json({ error: "ห้องนี้มีผู้เช่าอยู่ ลบไม่ได้" });
+      db.run(`DELETE FROM rooms WHERE id = ?`, [id], function (err) {
+        if (err) return res.status(500).json({ error: "ลบไม่สำเร็จ" });
+        if (this.changes === 0)
+          return res.status(404).json({ error: "ไม่พบห้อง" });
+        res.json({ success: true });
+      });
+    }
+  );
 });
 app.put("/api/owner/rooms/:id", requireOwner, (req, res) => {
   const id = req.params.id;
@@ -769,30 +796,44 @@ app.put("/api/owner/rooms/:id", requireOwner, (req, res) => {
   const sets = [];
   const params = [];
 
-  if (room_number) { sets.push("room_number = ?"); params.push(room_number); }
+  if (room_number) {
+    sets.push("room_number = ?");
+    params.push(room_number);
+  }
   if (type) {
     const tp = resolveRoomType(type);
     if (!tp) return res.status(400).json({ error: "ประเภทห้องไม่ถูกต้อง" });
-    sets.push("type = ?", "rent = ?"); params.push(tp.label, tp.rent);
+    sets.push("type = ?", "rent = ?");
+    params.push(tp.label, tp.rent);
   }
-  if (sets.length === 0) return res.json({ success: true, message: "ไม่มีการเปลี่ยนแปลง" });
+  if (sets.length === 0)
+    return res.json({ success: true, message: "ไม่มีการเปลี่ยนแปลง" });
 
   // กันเลขห้องซ้ำกรณีมีการแก้ไข
   const runUpdate = () => {
     params.push(id);
-    db.run(`UPDATE rooms SET ${sets.join(", ")} WHERE id = ?`, params, function(err){
-      if (err) return res.status(500).json({ error: "อัปเดตไม่สำเร็จ" });
-      if (this.changes === 0) return res.status(404).json({ error: "ไม่พบห้อง" });
-      res.json({ success: true });
-    });
+    db.run(
+      `UPDATE rooms SET ${sets.join(", ")} WHERE id = ?`,
+      params,
+      function (err) {
+        if (err) return res.status(500).json({ error: "อัปเดตไม่สำเร็จ" });
+        if (this.changes === 0)
+          return res.status(404).json({ error: "ไม่พบห้อง" });
+        res.json({ success: true });
+      }
+    );
   };
 
   if (room_number) {
-    db.get(`SELECT id FROM rooms WHERE room_number = ? AND id <> ?`, [room_number, id], (e, row) => {
-      if (e)   return res.status(500).json({ error: "DB error" });
-      if (row) return res.status(409).json({ error: "เลขห้องนี้ถูกใช้แล้ว" });
-      runUpdate();
-    });
+    db.get(
+      `SELECT id FROM rooms WHERE room_number = ? AND id <> ?`,
+      [room_number, id],
+      (e, row) => {
+        if (e) return res.status(500).json({ error: "DB error" });
+        if (row) return res.status(409).json({ error: "เลขห้องนี้ถูกใช้แล้ว" });
+        runUpdate();
+      }
+    );
   } else {
     runUpdate();
   }
@@ -804,56 +845,83 @@ app.delete("/api/owner/tenants/:id", requireOwner, (req, res) => {
 
   db.serialize(() => {
     // 1) ดึง room_id ของผู้เช่า
-    db.get("SELECT room_id FROM users WHERE id = ? AND role='tenant'", [id], (err, row) => {
-      if (err) {
-        console.error("DB error:", err);
-        return res.status(500).json({ success: false, error: "DB error" });
+    db.get(
+      "SELECT room_id FROM users WHERE id = ? AND role='tenant'",
+      [id],
+      (err, row) => {
+        if (err) {
+          console.error("DB error:", err);
+          return res.status(500).json({ success: false, error: "DB error" });
+        }
+        if (!row) {
+          return res
+            .status(404)
+            .json({ success: false, error: "Tenant not found" });
+        }
+
+        const roomId = row.room_id;
+
+        // 2) ลบข้อมูลที่อ้างอิงก่อน (ป้องกัน foreign key error)
+        db.run("DELETE FROM leases WHERE tenant_id=?", [id], (err2) => {
+          if (err2) console.error("Delete leases error:", err2);
+        });
+        db.run("DELETE FROM payments WHERE tenant_id=?", [id], (err3) => {
+          if (err3) console.error("Delete payments error:", err3);
+        });
+        db.run(
+          "DELETE FROM maintenance_requests WHERE tenant_id=?",
+          [id],
+          (err4) => {
+            if (err4) console.error("Delete maintenance error:", err4);
+          }
+        );
+
+        // 3) ลบผู้เช่า
+        db.run(
+          "DELETE FROM users WHERE id=? AND role='tenant'",
+          [id],
+          function (err5) {
+            console.log(
+              "Try delete tenant id:",
+              id,
+              "changes:",
+              this.changes,
+              "err:",
+              err5
+            );
+
+            if (err5) {
+              console.error("Delete error:", err5);
+              return res
+                .status(500)
+                .json({ success: false, error: "Delete failed" });
+            }
+            if (this.changes === 0) {
+              return res.status(404).json({
+                success: false,
+                error: "Tenant not found or role mismatch",
+              });
+            }
+
+            // 4) อัปเดตห้องให้ว่างถ้ามีการลบสำเร็จ
+            if (roomId) {
+              db.run(
+                "UPDATE rooms SET status='vacant' WHERE id=?",
+                [roomId],
+                (err6) => {
+                  if (err6) console.error("Update room error:", err6);
+                }
+              );
+            }
+
+            // 5) ส่ง response กลับ
+            res.json({ success: true });
+          }
+        );
       }
-      if (!row) {
-        return res.status(404).json({ success: false, error: "Tenant not found" });
-      }
-
-      const roomId = row.room_id;
-
-      // 2) ลบข้อมูลที่อ้างอิงก่อน (ป้องกัน foreign key error)
-      db.run("DELETE FROM leases WHERE tenant_id=?", [id], (err2) => {
-        if (err2) console.error("Delete leases error:", err2);
-      });
-      db.run("DELETE FROM payments WHERE tenant_id=?", [id], (err3) => {
-        if (err3) console.error("Delete payments error:", err3);
-      });
-      db.run("DELETE FROM maintenance_requests WHERE tenant_id=?", [id], (err4) => {
-        if (err4) console.error("Delete maintenance error:", err4);
-      });
-
-      // 3) ลบผู้เช่า
-      db.run("DELETE FROM users WHERE id=? AND role='tenant'", [id], function (err5) {
-        console.log("Try delete tenant id:", id, "changes:", this.changes, "err:", err5);
-
-        if (err5) {
-          console.error("Delete error:", err5);
-          return res.status(500).json({ success: false, error: "Delete failed" });
-        }
-        if (this.changes === 0) {
-          return res.status(404).json({ success: false, error: "Tenant not found or role mismatch" });
-        }
-
-        // 4) อัปเดตห้องให้ว่างถ้ามีการลบสำเร็จ
-        if (roomId) {
-          db.run("UPDATE rooms SET status='vacant' WHERE id=?", [roomId], (err6) => {
-            if (err6) console.error("Update room error:", err6);
-          });
-        }
-
-        // 5) ส่ง response กลับ
-        res.json({ success: true });
-      });
-    });
+    );
   });
 });
-
-
-
 
 // Simple rooms list for select controls (all rooms)
 app.get("/api/owner/rooms/simple", requireOwner, (req, res) => {
@@ -939,7 +1007,9 @@ app.post("/api/owner/approve-payment", requireOwner, (req, res) => {
   db.run(sql, [paymentId], function (err) {
     if (err) {
       console.error("Database error updating payment status:", err.message);
-      return res.status(500).json({ error: "Failed to update payment status." });
+      return res
+        .status(500)
+        .json({ error: "Failed to update payment status." });
     }
     if (this.changes === 0) {
       return res.status(404).json({ error: "Payment not found." });
@@ -993,7 +1063,9 @@ app.get("/api/owner/leases", requireOwner, (req, res) => {
 app.post("/api/owner/leases", requireOwner, (req, res) => {
   const { room_id, tenant_id, start_date, end_date } = req.body;
   if (!room_id || !tenant_id || !start_date || !end_date) {
-    return res.status(400).json({ error: "Please provide all required fields." });
+    return res
+      .status(400)
+      .json({ error: "Please provide all required fields." });
   }
 
   const sql = `INSERT INTO leases (room_id, tenant_id, start_date, end_date, status) VALUES (?, ?, ?, ?, 'active')`;
@@ -1002,9 +1074,11 @@ app.post("/api/owner/leases", requireOwner, (req, res) => {
       console.error("Database error creating lease:", err.message);
       return res.status(500).json({ error: "Failed to create new lease." });
     }
-    res
-      .status(201)
-      .json({ success: true, message: "Lease created successfully.", leaseId: this.lastID });
+    res.status(201).json({
+      success: true,
+      message: "Lease created successfully.",
+      leaseId: this.lastID,
+    });
   });
 });
 
@@ -1062,7 +1136,8 @@ app.post("/api/owner/repairs/update-status", requireOwner, (req, res) => {
   };
 
   const dbStatus = statusMap[(status || "").toLowerCase()];
-  if (!dbStatus) return res.status(400).json({ error: "Invalid status value." });
+  if (!dbStatus)
+    return res.status(400).json({ error: "Invalid status value." });
 
   const sql = `UPDATE maintenance_requests SET status = ? WHERE id = ?`;
   db.run(sql, [dbStatus, repairId], function (err) {
@@ -1076,7 +1151,6 @@ app.post("/api/owner/repairs/update-status", requireOwner, (req, res) => {
     res.json({ success: true, message: `Status updated to ${dbStatus}` });
   });
 });
-
 
 // === Announcements APIs (fixed & deduped) ===
 app.get("/api/announcements", requireLogin, (req, res) => {
@@ -1124,8 +1198,11 @@ app.post("/api/announcements", requireLogin, (req, res) => {
   }
 
   // If specific rooms are selected, force target = "room"
-  const rooms = Array.isArray(roomIds) ? roomIds.map(n => Number(n)).filter(Number.isFinite) : [];
-  const finalTarget = rooms.length > 0 ? "room" : (target ? String(target).toLowerCase() : "all");
+  const rooms = Array.isArray(roomIds)
+    ? roomIds.map((n) => Number(n)).filter(Number.isFinite)
+    : [];
+  const finalTarget =
+    rooms.length > 0 ? "room" : target ? String(target).toLowerCase() : "all";
 
   db.run(
     `INSERT INTO announcements (title, content, target) VALUES (?,?,?)`,
@@ -1140,7 +1217,9 @@ app.post("/api/announcements", requireLogin, (req, res) => {
         return res.json({ success: true, id: annId });
       }
       // Insert audience rows
-      const stmt = db.prepare(`INSERT INTO announcement_audience (announcement_id, room_id) VALUES (?, ?)`);
+      const stmt = db.prepare(
+        `INSERT INTO announcement_audience (announcement_id, room_id) VALUES (?, ?)`
+      );
       for (const rid of rooms) stmt.run([annId, rid]);
       stmt.finalize((e) => {
         if (e) {
@@ -1152,7 +1231,6 @@ app.post("/api/announcements", requireLogin, (req, res) => {
     }
   );
 });
-
 
 app.get("/api/maintenance-requests", requireLogin, (req, res) => {
   if (req.session.user.role !== "tenant") {
@@ -1192,7 +1270,10 @@ app.post("/api/maintenance-requests", requireLogin, (req, res) => {
     VALUES (?, ?, ?, 'pending')`;
   db.run(sql, [tenantId, problemType, details], function (err) {
     if (err) {
-      console.error("Database error creating maintenance request:", err.message);
+      console.error(
+        "Database error creating maintenance request:",
+        err.message
+      );
       return res
         .status(500)
         .json({ success: false, error: "เกิดข้อผิดพลาดในการบันทึกข้อมูล" });
@@ -1201,17 +1282,20 @@ app.post("/api/maintenance-requests", requireLogin, (req, res) => {
   });
 });
 
-
 // Create a deposit bill for a tenant (unpaid payment with today's due date)
 app.post("/api/owner/tenants/:tenantId/deposit", requireOwner, (req, res) => {
   const tenantId = parseInt(req.params.tenantId, 10);
   const { amount, note } = req.body || {};
-  if (!tenantId || amount == null) return res.status(400).json({ success:false, error:"missing_params" });
+  if (!tenantId || amount == null)
+    return res.status(400).json({ success: false, error: "missing_params" });
   const sql = `INSERT INTO payments (tenant_id, amount, status, due_date, note) VALUES (?, ?, 'unpaid', DATE('now'), json(?))`;
   const n = JSON.stringify({ deposit: true, note: note || null });
   db.run(sql, [tenantId, Number(amount) || 0, n], function (err) {
-    if (err) return res.status(500).json({ success:false, error:"db_insert_failed" });
-    res.json({ success:true, paymentId: this.lastID });
+    if (err)
+      return res
+        .status(500)
+        .json({ success: false, error: "db_insert_failed" });
+    res.json({ success: true, paymentId: this.lastID });
   });
 });
 /* ====== Owner: Billing (ใช้ payments เป็นบิล) ====== */
@@ -1220,7 +1304,8 @@ app.post("/api/owner/tenants/:tenantId/deposit", requireOwner, (req, res) => {
 // ดึงบิลรายเดือนทั้งหมดจาก payments (อิง due_date เป็นเดือน/ปีนั้น)
 app.get("/api/owner/billing", requireOwner, (req, res) => {
   const { month, year } = req.query;
-  if (!month || !year) return res.status(400).json({ error: "Missing month/year" });
+  if (!month || !year)
+    return res.status(400).json({ error: "Missing month/year" });
 
   const mm = String(month).padStart(2, "0");
   const sql = `
@@ -1240,7 +1325,7 @@ app.get("/api/owner/billing", requireOwner, (req, res) => {
   `;
   db.all(sql, [mm, String(year), mm, String(year)], (err, rows) => {
     if (err) return res.status(500).json({ error: "Failed to fetch billing" });
-    const bills = (rows || []).map(row => {
+    const bills = (rows || []).map((row) => {
       const note = safeParseJSON(row.note, null);
       if (note) {
         return {
@@ -1249,16 +1334,16 @@ app.get("/api/owner/billing", requireOwner, (req, res) => {
           tenantName: row.tenantName,
           rent: row.rent,
           water_total: Number(note.water_total || 0),
-          elec_total:  Number(note.elec_total  || 0),
-          others:      Number(note.others      || 0),
+          elec_total: Number(note.elec_total || 0),
+          others: Number(note.others || 0),
           total: Number(row.amount || 0),
           status: row.status,
           dueDate: row.dueDate,
           // ค่าเริ่มต้นสำหรับโมดัล
           waterPrev: Number(note.waterPrev || 0),
           waterCurr: Number(note.waterCurr || 0),
-          elecPrev:  Number(note.elecPrev  || 0),
-          elecCurr:  Number(note.elecCurr  || 0),
+          elecPrev: Number(note.elecPrev || 0),
+          elecCurr: Number(note.elecCurr || 0),
         };
       } else {
         // fallback: ไม่มี note → กระจายส่วนเกินเป็น others
@@ -1271,12 +1356,15 @@ app.get("/api/owner/billing", requireOwner, (req, res) => {
           tenantName: row.tenantName,
           rent,
           water_total: 0,
-          elec_total:  0,
+          elec_total: 0,
           others,
           total: amount,
           status: row.status,
           dueDate: row.dueDate,
-          waterPrev: 0, waterCurr: 0, elecPrev: 0, elecCurr: 0,
+          waterPrev: 0,
+          waterCurr: 0,
+          elecPrev: 0,
+          elecCurr: 0,
         };
       }
     });
@@ -1307,14 +1395,15 @@ app.get("/api/owner/billing/:id", requireOwner, (req, res) => {
       rent,
       waterPrev: Number(note.waterPrev || 0),
       waterCurr: Number(note.waterCurr || 0),
-      elecPrev:  Number(note.elecPrev  || 0),
-      elecCurr:  Number(note.elecCurr  || 0),
-      others:    note.others != null ? Number(note.others) : Math.max(0, amount - rent),
+      elecPrev: Number(note.elecPrev || 0),
+      elecCurr: Number(note.elecCurr || 0),
+      others:
+        note.others != null ? Number(note.others) : Math.max(0, amount - rent),
       water_total: Number(note.water_total || 0),
-      elec_total:  Number(note.elec_total  || 0),
+      elec_total: Number(note.elec_total || 0),
       total: amount,
       status: row.status,
-      dueDate: row.dueDate
+      dueDate: row.dueDate,
     });
   });
 });
@@ -1323,10 +1412,11 @@ app.get("/api/owner/billing/:id", requireOwner, (req, res) => {
 // สร้างบิลจากค่าเช่าล้วน ๆ ให้ผู้เช่าที่ "ยังไม่มีบิลเดือนนั้น"
 app.post("/api/owner/billing/generate", requireOwner, (req, res) => {
   const { month, year } = req.body;
-  if (!month || !year) return res.status(400).json({ error: "Missing month/year" });
+  if (!month || !year)
+    return res.status(400).json({ error: "Missing month/year" });
 
   const due = lastDayOfMonthISO(Number(year), Number(month));
-  const mm  = String(month).padStart(2, "0");
+  const mm = String(month).padStart(2, "0");
 
   const sql = `
     INSERT INTO payments (tenant_id, amount, status, due_date, note)
@@ -1350,7 +1440,13 @@ app.post("/api/owner/billing/generate", requireOwner, (req, res) => {
 // คำนวณยอดรวมใหม่ แล้วอัปเดต payments.amount + เก็บรายละเอียดลง note (JSON)
 app.put("/api/owner/billing/:id", requireOwner, (req, res) => {
   const { id } = req.params;
-  const { waterPrev=0, waterCurr=0, elecPrev=0, elecCurr=0, others=0 } = req.body;
+  const {
+    waterPrev = 0,
+    waterCurr = 0,
+    elecPrev = 0,
+    elecCurr = 0,
+    others = 0,
+  } = req.body;
 
   // ต้องรู้ค่า rent ปัจจุบันจากห้อง เพื่อรวมยอด
   const sqlFetch = `
@@ -1364,24 +1460,41 @@ app.put("/api/owner/billing/:id", requireOwner, (req, res) => {
     if (!row) return res.status(404).json({ error: "Bill not found" });
 
     const { rent } = row;
-    const calc = computeBillTotals({ rent, waterPrev, waterCurr, elecPrev, elecCurr, others });
+    const calc = computeBillTotals({
+      rent,
+      waterPrev,
+      waterCurr,
+      elecPrev,
+      elecCurr,
+      others,
+    });
 
     const noteObj = {
-      waterPrev, waterCurr, elecPrev, elecCurr, others,
+      waterPrev,
+      waterCurr,
+      elecPrev,
+      elecCurr,
+      others,
       water_total: calc.water_total,
-      elec_total:  calc.elec_total,
-      rates: { water: BILL_WATER_RATE, elec: BILL_ELEC_RATE }
+      elec_total: calc.elec_total,
+      rates: { water: BILL_WATER_RATE, elec: BILL_ELEC_RATE },
     };
 
     const sqlUpdate = `
       UPDATE payments
       SET amount = ?, note = ?
       WHERE id = ?`;
-    db.run(sqlUpdate, [calc.total, JSON.stringify(noteObj), id], function (err2) {
-      if (err2) return res.status(500).json({ error: "Failed to update bill" });
-      if (this.changes === 0) return res.status(404).json({ error: "Bill not found" });
-      res.json({ success: true, total: calc.total, detail: noteObj });
-    });
+    db.run(
+      sqlUpdate,
+      [calc.total, JSON.stringify(noteObj), id],
+      function (err2) {
+        if (err2)
+          return res.status(500).json({ error: "Failed to update bill" });
+        if (this.changes === 0)
+          return res.status(404).json({ error: "Bill not found" });
+        res.json({ success: true, total: calc.total, detail: noteObj });
+      }
+    );
   });
 });
 
@@ -1391,11 +1504,11 @@ app.post("/api/owner/billing/:id/mark-paid", requireOwner, (req, res) => {
   const sql = `UPDATE payments SET status='paid', paid_date=CURRENT_TIMESTAMP WHERE id=?`;
   db.run(sql, [id], function (err) {
     if (err) return res.status(500).json({ error: "Failed to mark paid" });
-    if (this.changes === 0) return res.status(404).json({ error: "Bill not found" });
+    if (this.changes === 0)
+      return res.status(404).json({ error: "Bill not found" });
     res.json({ success: true });
   });
 });
-
 
 app.get("/api/owner/available-rooms", requireOwner, (req, res) => {
   const sql = `SELECT id, room_number FROM rooms WHERE status IN ('available','vacant') ORDER BY room_number ASC`;
@@ -1406,14 +1519,25 @@ app.get("/api/owner/available-rooms", requireOwner, (req, res) => {
 });
 
 function safeParseJSON(s, fallback = {}) {
-  try { return s ? JSON.parse(s) : fallback; } catch { return fallback; }
+  try {
+    return s ? JSON.parse(s) : fallback;
+  } catch {
+    return fallback;
+  }
 }
 
-function computeBillTotals({ rent=0, waterPrev=0, waterCurr=0, elecPrev=0, elecCurr=0, others=0 }) {
+function computeBillTotals({
+  rent = 0,
+  waterPrev = 0,
+  waterCurr = 0,
+  elecPrev = 0,
+  elecCurr = 0,
+  others = 0,
+}) {
   const wUnits = Math.max(0, Number(waterCurr) - Number(waterPrev));
   const eUnits = Math.max(0, Number(elecCurr) - Number(elecPrev));
   const water_total = wUnits * BILL_WATER_RATE;
-  const elec_total  = eUnits * BILL_ELEC_RATE;
+  const elec_total = eUnits * BILL_ELEC_RATE;
   const total = Number(rent) + water_total + elec_total + Number(others || 0);
   return { wUnits, eUnits, water_total, elec_total, total };
 }
@@ -1429,21 +1553,38 @@ function lastDayOfMonthISO(year, month) {
 }
 
 // สร้างผู้เช่าใหม่ (owner เท่านั้น)
+// เพิ่มผู้เช่าใหม่
 app.post("/api/owner/tenants", requireOwner, (req, res) => {
-  const { name, email, phone, password, roomId } = req.body || {};
+  const {
+    name,
+    email,
+    phone,
+    password,
+    roomId,
+    emergency_name,
+    emergency_phone,
+  } = req.body || {};
 
+  // ตรวจสอบ input เบื้องต้น
   if (!name || !email || !password) {
-    return res.status(400).json({ success: false, error: "กรอกชื่อ อีเมล และรหัสผ่าน" });
+    return res
+      .status(400)
+      .json({ success: false, error: "กรอกชื่อ อีเมล และรหัสผ่าน" });
   }
 
-  // ใช้ hashPassword ที่มีอยู่แล้วในโปรเจ็กต์; ถ้าไม่มี ให้ใช้ fallback นี้:
-  // const bcrypt = require("bcrypt");
-  // const hashPassword = (p) => bcrypt.hashSync(p, bcrypt.genSaltSync(10));
-
+  // ตรวจสอบอีเมลซ้ำ
   const checkSql = `SELECT id FROM users WHERE LOWER(email)=LOWER(?)`;
   db.get(checkSql, [email], (err, exists) => {
-    if (err) return res.status(500).json({ success:false, error:"Database error (check email)" });
-    if (exists) return res.status(409).json({ success:false, error:"อีเมลนี้ถูกใช้งานแล้ว" });
+    if (err) {
+      return res
+        .status(500)
+        .json({ success: false, error: "Database error (check email)" });
+    }
+    if (exists) {
+      return res
+        .status(409)
+        .json({ success: false, error: "อีเมลนี้ถูกใช้งานแล้ว" });
+    }
 
     const hashed = hashPassword(password);
 
@@ -1451,64 +1592,91 @@ app.post("/api/owner/tenants", requireOwner, (req, res) => {
       db.run("BEGIN");
       let newTenantId;
 
-      // 1) สร้างผู้เช่า
+      // 1) สร้างผู้เช่าใหม่ (เก็บ emergency_name, emergency_phone ด้วย)
       const insertUserSql = `
-        INSERT INTO users (name, email, phone, password, role)
-        VALUES (?, ?, ?, ?, 'tenant')`;
-      db.run(insertUserSql, [name, email, phone || null, hashed], function (err1) {
-        if (err1) {
-          db.run("ROLLBACK");
-          return res.status(500).json({ success:false, error:"Database error (insert user)" });
-        }
-        newTenantId = this.lastID;
-
-        // ไม่ผูกห้อง → จบเลย
-        if (!roomId) {
-          db.run("COMMIT");
-          return res.json({ success:true, id:newTenantId });
-        }
-
-        // 2) ตรวจห้องว่างจริงก่อน
-        const roomCheckSql = `SELECT id FROM rooms WHERE id = ? AND status IN ('available','vacant')`;
-        db.get(roomCheckSql, [roomId], (err2, room) => {
-          if (err2) {
+        INSERT INTO users (name, email, phone, password, role, emergency_name, emergency_phone)
+        VALUES (?, ?, ?, ?, 'tenant', ?, ?)
+      `;
+      db.run(
+        insertUserSql,
+        [
+          name,
+          email,
+          phone || null,
+          hashed,
+          emergency_name || null,
+          emergency_phone || null,
+        ],
+        function (err1) {
+          if (err1) {
             db.run("ROLLBACK");
-            return res.status(500).json({ success:false, error:"Database error (check room)" });
-          }
-          if (!room) {
-            db.run("ROLLBACK");
-            return res.status(400).json({ success:false, error:"ห้องที่เลือกไม่ว่าง" });
+            return res.status(500).json({
+              success: false,
+              error: "Database error (insert user)",
+              detail: err1.message,
+            });
           }
 
-          // 3) ผูก room_id ให้ผู้เช่า + เปลี่ยนสถานะห้องเป็น occupied
-          const updateUserSql = `UPDATE users SET room_id = ? WHERE id = ?`;
-          const updateRoomSql = `UPDATE rooms SET status = 'occupied' WHERE id = ?`;
+          newTenantId = this.lastID;
 
-          db.run(updateUserSql, [roomId, newTenantId], function (err3) {
-            if (err3) {
+          // ถ้าไม่ได้เลือกห้อง → commit เลย
+          if (!roomId) {
+            db.run("COMMIT");
+            return res.json({ success: true, id: newTenantId });
+          }
+
+          // 2) ตรวจสอบว่าห้องที่เลือกว่างจริง
+          const roomCheckSql = `SELECT id FROM rooms WHERE id = ? AND status IN ('available','vacant')`;
+          db.get(roomCheckSql, [roomId], (err2, room) => {
+            if (err2) {
               db.run("ROLLBACK");
-              return res.status(500).json({ success:false, error:"Database error (assign room)" });
+              return res.status(500).json({
+                success: false,
+                error: "Database error (check room)",
+                detail: err2.message,
+              });
             }
-            db.run(updateRoomSql, [roomId], function (err4) {
-              if (err4) {
+            if (!room) {
+              db.run("ROLLBACK");
+              return res
+                .status(400)
+                .json({ success: false, error: "ห้องที่เลือกไม่ว่าง" });
+            }
+
+            // 3) ผูกผู้เช่ากับห้อง และเปลี่ยนสถานะห้องเป็น occupied
+            const updateUserSql = `UPDATE users SET room_id = ? WHERE id = ?`;
+            const updateRoomSql = `UPDATE rooms SET status = 'occupied' WHERE id = ?`;
+
+            db.run(updateUserSql, [roomId, newTenantId], function (err3) {
+              if (err3) {
                 db.run("ROLLBACK");
-                return res.status(500).json({ success:false, error:"Database error (update room)" });
+                return res.status(500).json({
+                  success: false,
+                  error: "Database error (assign room)",
+                  detail: err3.message,
+                });
               }
 
-              // [ออปชัน] ถ้าต้องการ สร้างสัญญาเริ่มต้น
-              // const leaseSql = `INSERT INTO leases (tenant_id, room_id, start_date, status) VALUES (?, ?, DATE('now'), 'active')`;
-              // db.run(leaseSql, [newTenantId, roomId], () => { /* ignore */ });
+              db.run(updateRoomSql, [roomId], function (err4) {
+                if (err4) {
+                  db.run("ROLLBACK");
+                  return res.status(500).json({
+                    success: false,
+                    error: "Database error (update room)",
+                    detail: err4.message,
+                  });
+                }
 
-              db.run("COMMIT");
-              return res.json({ success:true, id:newTenantId });
+                db.run("COMMIT");
+                return res.json({ success: true, id: newTenantId });
+              });
             });
           });
-        });
-      });
+        }
+      );
     });
   });
 });
-
 
 app.post("/api/contact-message", requireLogin, (req, res) => {
   const { message } = req.body;
@@ -1527,7 +1695,9 @@ app.post("/api/contact-message", requireLogin, (req, res) => {
         .status(500)
         .json({ success: false, error: "Failed to send message." });
     }
-    res.status(201).json({ success: true, message: "Message sent successfully." });
+    res
+      .status(201)
+      .json({ success: true, message: "Message sent successfully." });
   });
 });
 
@@ -1555,74 +1725,137 @@ app.post("/api/moveout-request", requireLogin, (req, res) => {
     VALUES (?, ?, ?, ?)
   `;
 
-  db.run(sql, [tenantId, moveoutDate, reason, forwardingAddress], function (err) {
-    if (err) {
-      console.error("Database error creating move-out request:", err.message);
-      return res
-        .status(500)
-        .json({ success: false, error: "เกิดข้อผิดพลาดในการบันทึกข้อมูล" });
+  db.run(
+    sql,
+    [tenantId, moveoutDate, reason, forwardingAddress],
+    function (err) {
+      if (err) {
+        console.error("Database error creating move-out request:", err.message);
+        return res
+          .status(500)
+          .json({ success: false, error: "เกิดข้อผิดพลาดในการบันทึกข้อมูล" });
+      }
+      res.status(201).json({ success: true, message: "แจ้งย้ายออกสำเร็จ!" });
     }
-    res.status(201).json({ success: true, message: "แจ้งย้ายออกสำเร็จ!" });
-  });
+  );
 });
 app.listen(port, () => {
   console.log(`Server running at http://localhost:${port}`);
 });
 
-
 /* ====== Owner: Tenants management extras ====== */
 
-// GET /api/owner/tenants/:id - ข้อมูลโปรไฟล์ + ห้องปัจจุบัน
-app.get("/api/owner/tenants/:id", requireOwner, (req, res) => {
-  const { id } = req.params;
+// GET /api/owner/tenants - ดึงรายชื่อผู้เช่าทั้งหมด พร้อมเลขห้อง
+app.get("/api/owner/tenants", requireOwner, (req, res) => {
+  const q = (req.query.q || "").trim().toLowerCase();
+
   const sql = `
-    SELECT u.id, u.name, u.email, u.phone, u.room_id AS roomId,
-           r.room_number AS roomNumber
+    SELECT 
+      u.id,
+      u.name,
+      u.email,
+      u.phone,
+      u.emergency_name,
+      u.emergency_phone,
+      r.room_number AS roomNumber,   -- ✅ แสดงเลขห้อง
+      r.id AS roomId
     FROM users u
     LEFT JOIN rooms r ON u.room_id = r.id
-    WHERE u.id = ? AND u.role = 'tenant'`;
-  db.get(sql, [id], (err, row) => {
-    if (err) return res.status(500).json({ error: "Failed to fetch tenant" });
-    if (!row) return res.status(404).json({ error: "Tenant not found" });
-    res.json(row);
+    WHERE u.role = 'tenant'
+      AND (LOWER(u.name) LIKE ? OR LOWER(r.room_number) LIKE ?)
+    ORDER BY CAST(r.room_number AS INTEGER) ASC, r.room_number ASC
+  `;
+
+  db.all(sql, [`%${q}%`, `%${q}%`], (err, rows) => {
+    if (err) {
+      console.error("Database error fetching tenants:", err.message);
+      return res.status(500).json({ error: "Database error" });
+    }
+    res.json({ tenants: rows || [] });
   });
 });
 
-// PUT /api/owner/tenants/:id - อัปเดตโปรไฟล์ (ชื่อ/อีเมล/โทร/รหัสผ่าน)
+
+
+// PUT /api/owner/tenants/:id - อัปเดตโปรไฟล์ (ชื่อ/อีเมล/โทร/รหัสผ่าน/ผู้ติดต่อฉุกเฉิน)
+// อัปเดตข้อมูลผู้เช่า
 app.put("/api/owner/tenants/:id", requireOwner, (req, res) => {
   const { id } = req.params;
-  const { name, email, phone, password } = req.body || {};
+  const {
+    name,
+    email,
+    phone,
+    password,
+    emergency_name,
+    emergency_phone,
+  } = req.body || {};
 
-  // ตรวจสอบมีผู้ใช้จริง
-  db.get(`SELECT id FROM users WHERE id = ? AND role='tenant'`, [id], (err, exist) => {
-    if (err) return res.status(500).json({ error: "Database error" });
-    if (!exist) return res.status(404).json({ error: "Tenant not found" });
+  if (!id) {
+    return res.status(400).json({ success: false, error: "ไม่พบ tenant id" });
+  }
 
-    const fields = [];
-    const params = [];
-
-    if (name != null) { fields.push("name = ?"); params.push(name); }
-    if (email != null) { fields.push("email = ?"); params.push(email); }
-    if (phone != null) { fields.push("phone = ?"); params.push(phone); }
-
-    if (password) {
-      const hashed = hashPassword(password);
-      fields.push("password = ?");
-      params.push(hashed);
+  // ตรวจสอบว่ามีผู้เช่าจริงก่อน
+  const checkSql = `SELECT * FROM users WHERE id = ? AND role='tenant'`;
+  db.get(checkSql, [id], (err, user) => {
+    if (err) {
+      return res.status(500).json({ success: false, error: "Database error" });
+    }
+    if (!user) {
+      return res.status(404).json({ success: false, error: "ไม่พบผู้เช่า" });
     }
 
-    if (fields.length === 0) {
-      return res.json({ success: true, message: "No changes" });
+    // ถ้าเปลี่ยน email → ต้องเช็คซ้ำ
+    if (email && email.toLowerCase() !== (user.email || "").toLowerCase()) {
+      const checkEmailSql = `SELECT id FROM users WHERE LOWER(email)=LOWER(?) AND id <> ?`;
+      db.get(checkEmailSql, [email, id], (err2, exists) => {
+        if (err2) {
+          return res.status(500).json({ success: false, error: "Database error" });
+        }
+        if (exists) {
+          return res
+            .status(409)
+            .json({ success: false, error: "อีเมลนี้ถูกใช้งานแล้ว" });
+        }
+        doUpdate();
+      });
+    } else {
+      doUpdate();
     }
 
-    const sql = `UPDATE users SET ${fields.join(", ")} WHERE id = ?`;
-    params.push(id);
-    db.run(sql, params, function (err2) {
-      if (err2) return res.status(500).json({ error: "Failed to update tenant" });
-      res.json({ success: true });
-    });
+    function doUpdate() {
+      const fields = [];
+      const values = [];
+
+      if (name) { fields.push("name=?"); values.push(name); }
+      if (email) { fields.push("email=?"); values.push(email); }
+      if (phone !== undefined) { fields.push("phone=?"); values.push(phone); }
+      if (emergency_name !== undefined) { fields.push("emergency_name=?"); values.push(emergency_name); }
+      if (emergency_phone !== undefined) { fields.push("emergency_phone=?"); values.push(emergency_phone); }
+      if (password) {
+        const hashed = hashPassword(password);
+        fields.push("password=?");
+        values.push(hashed);
+      }
+
+      if (fields.length === 0) {
+        return res.json({ success: true, message: "ไม่มีข้อมูลที่ต้องอัปเดต" });
+      }
+
+      const sql = `UPDATE users SET ${fields.join(", ")} WHERE id = ?`;
+      values.push(id);
+
+      db.run(sql, values, function (err3) {
+        if (err3) {
+          return res
+            .status(500)
+            .json({ success: false, error: "Database error (update tenant)", detail: err3.message });
+        }
+        return res.json({ success: true, message: "อัปเดตข้อมูลผู้เช่าสำเร็จ" });
+      });
+    }
   });
 });
+
 
 // POST /api/owner/tenants/:id/move-room  {newRoomId}
 app.post("/api/owner/tenants/:id/move-room", requireOwner, (req, res) => {
@@ -1633,112 +1866,184 @@ app.post("/api/owner/tenants/:id/move-room", requireOwner, (req, res) => {
   db.serialize(() => {
     db.run("BEGIN");
     let oldRoomId = null;
-    db.get(`SELECT room_id FROM users WHERE id = ? AND role='tenant'`, [id], (err1, row) => {
-      if (err1) { db.run("ROLLBACK"); return res.status(500).json({ error: "DB error" }); }
-      if (!row) { db.run("ROLLBACK"); return res.status(404).json({ error: "Tenant not found" }); }
-      oldRoomId = row.room_id;
+    db.get(
+      `SELECT room_id FROM users WHERE id = ? AND role='tenant'`,
+      [id],
+      (err1, row) => {
+        if (err1) {
+          db.run("ROLLBACK");
+          return res.status(500).json({ error: "DB error" });
+        }
+        if (!row) {
+          db.run("ROLLBACK");
+          return res.status(404).json({ error: "Tenant not found" });
+        }
+        oldRoomId = row.room_id;
 
-      // ตรวจสอบว่าห้องใหม่ว่าง (ไม่มีผู้เช่า)
-      const checkSql = `
+        // ตรวจสอบว่าห้องใหม่ว่าง (ไม่มีผู้เช่า)
+        const checkSql = `
         SELECT r.id
         FROM rooms r
         LEFT JOIN users u ON u.room_id = r.id AND u.role='tenant'
         WHERE r.id = ? AND u.id IS NULL`;
-      db.get(checkSql, [newRoomId], (err2, ok) => {
-        if (err2) { db.run("ROLLBACK"); return res.status(500).json({ error: "DB error (check room)" }); }
-        if (!ok)  { db.run("ROLLBACK"); return res.status(400).json({ error: "ห้องใหม่ไม่ว่าง" }); }
-
-        db.run(`UPDATE users SET room_id = ? WHERE id = ?`, [newRoomId, id], function (err3) {
-          if (err3) { db.run("ROLLBACK"); return res.status(500).json({ error: "Failed to assign room" }); }
-
-          // อัปเดตสถานะห้อง (optional) เพื่อความสอดคล้องกับหน้าอื่น
-          if (oldRoomId) {
-            db.run(`UPDATE rooms SET status='vacant' WHERE id = ?`, [oldRoomId]);
+        db.get(checkSql, [newRoomId], (err2, ok) => {
+          if (err2) {
+            db.run("ROLLBACK");
+            return res.status(500).json({ error: "DB error (check room)" });
           }
-          db.run(`UPDATE rooms SET status='occupied' WHERE id = ?`, [newRoomId]);
+          if (!ok) {
+            db.run("ROLLBACK");
+            return res.status(400).json({ error: "ห้องใหม่ไม่ว่าง" });
+          }
 
-          db.run("COMMIT");
-          res.json({ success: true });
+          db.run(
+            `UPDATE users SET room_id = ? WHERE id = ?`,
+            [newRoomId, id],
+            function (err3) {
+              if (err3) {
+                db.run("ROLLBACK");
+                return res.status(500).json({ error: "Failed to assign room" });
+              }
+
+              // อัปเดตสถานะห้อง (optional) เพื่อความสอดคล้องกับหน้าอื่น
+              if (oldRoomId) {
+                db.run(`UPDATE rooms SET status='vacant' WHERE id = ?`, [
+                  oldRoomId,
+                ]);
+              }
+              db.run(`UPDATE rooms SET status='occupied' WHERE id = ?`, [
+                newRoomId,
+              ]);
+
+              db.run("COMMIT");
+              res.json({ success: true });
+            }
+          );
         });
-      });
-    });
+      }
+    );
   });
 });
-
-
 
 // POST /api/owner/tenants/:id/move-out  {moveOutDate?, notes?, createFinalBill?, finalAmount?}
 app.post("/api/owner/tenants/:id/move-out", requireOwner, (req, res) => {
   const { id } = req.params;
   const { moveOutDate, notes, createFinalBill, finalAmount } = req.body || {};
-  const endDate = moveOutDate || new Date().toISOString().slice(0,10);
+  const endDate = moveOutDate || new Date().toISOString().slice(0, 10);
 
   db.serialize(() => {
     db.run("BEGIN");
     // เอา room เดิมไว้ปรับสถานะ
-    db.get(`SELECT room_id FROM users WHERE id = ? AND role='tenant'`, [id], (err1, u) => {
-      if (err1) { db.run("ROLLBACK"); return res.status(500).json({ error: "DB error" }); }
-      if (!u)   { db.run("ROLLBACK"); return res.status(404).json({ error: "Tenant not found" }); }
-      const oldRoomId = u.room_id;
-
-      // 1) users.room_id = NULL
-      db.run(`UPDATE users SET room_id = NULL WHERE id = ?`, [id], function (err2) {
-        if (err2) { db.run("ROLLBACK"); return res.status(500).json({ error: "Failed to unassign room" }); }
-
-        // 2) ห้องเดิมเป็นว่าง
-        if (oldRoomId) {
-          db.run(`UPDATE rooms SET status='vacant' WHERE id = ?`, [oldRoomId]);
+    db.get(
+      `SELECT room_id FROM users WHERE id = ? AND role='tenant'`,
+      [id],
+      (err1, u) => {
+        if (err1) {
+          db.run("ROLLBACK");
+          return res.status(500).json({ error: "DB error" });
         }
+        if (!u) {
+          db.run("ROLLBACK");
+          return res.status(404).json({ error: "Tenant not found" });
+        }
+        const oldRoomId = u.room_id;
 
-        // 3) ปิดสัญญาที่ active ของผู้เช่าคนนี้ (ถ้ามี)
-        const leaseSql = `
+        // 1) users.room_id = NULL
+        db.run(
+          `UPDATE users SET room_id = NULL WHERE id = ?`,
+          [id],
+          function (err2) {
+            if (err2) {
+              db.run("ROLLBACK");
+              return res.status(500).json({ error: "Failed to unassign room" });
+            }
+
+            // 2) ห้องเดิมเป็นว่าง
+            if (oldRoomId) {
+              db.run(`UPDATE rooms SET status='vacant' WHERE id = ?`, [
+                oldRoomId,
+              ]);
+            }
+
+            // 3) ปิดสัญญาที่ active ของผู้เช่าคนนี้ (ถ้ามี)
+            const leaseSql = `
           UPDATE leases
           SET status = 'terminated', end_date = ?
           WHERE tenant_id = ? AND (status = 'active' OR status = 'ongoing')`;
-        db.run(leaseSql, [endDate, id], function (err3) {
-          if (err3) { db.run("ROLLBACK"); return res.status(500).json({ error: "Failed to update lease" }); }
+            db.run(leaseSql, [endDate, id], function (err3) {
+              if (err3) {
+                db.run("ROLLBACK");
+                return res
+                  .status(500)
+                  .json({ error: "Failed to update lease" });
+              }
 
-          // 4) (ออปชัน) สร้างบิลสุดท้าย
-          const goNext = () => {
-            db.run("COMMIT");
-            res.json({ success: true });
-          };
+              // 4) (ออปชัน) สร้างบิลสุดท้าย
+              const goNext = () => {
+                db.run("COMMIT");
+                res.json({ success: true });
+              };
 
-          if (createFinalBill && finalAmount != null) {
-            const insertPay = `
+              if (createFinalBill && finalAmount != null) {
+                const insertPay = `
               INSERT INTO payments (tenant_id, amount, status, due_date, note)
               VALUES (?, ?, 'unpaid', ?, json(?))`;
-            const noteObj = { finalBill: true, notes: notes || null };
-            db.run(insertPay, [id, Number(finalAmount) || 0, endDate, JSON.stringify(noteObj)], function (err4) {
-              if (err4) { db.run("ROLLBACK"); return res.status(500).json({ error: "Failed to create final bill" }); }
-              goNext();
+                const noteObj = { finalBill: true, notes: notes || null };
+                db.run(
+                  insertPay,
+                  [
+                    id,
+                    Number(finalAmount) || 0,
+                    endDate,
+                    JSON.stringify(noteObj),
+                  ],
+                  function (err4) {
+                    if (err4) {
+                      db.run("ROLLBACK");
+                      return res
+                        .status(500)
+                        .json({ error: "Failed to create final bill" });
+                    }
+                    goNext();
+                  }
+                );
+              } else {
+                goNext();
+              }
             });
-          } else {
-            goNext();
           }
-        });
-      });
-    });
+        );
+      }
+    );
   });
 });
 
 // GET /api/owner/tenants/:id/payments  - ประวัติการชำระเงินของผู้เช่าคนนี้ (ใหม่→เก่า)
-app.get("/api/owner/tenants/:id/payments", requireOwner, (req, res) => {
-  const { id } = req.params;
+app.get("/api/owner/tenants/:id", requireOwner, (req, res) => {
+  const id = req.params.id;
   const sql = `
-    SELECT p.id, p.amount, p.status, p.due_date AS dueDate, p.created_at AS createdAt
-    FROM payments p
-    WHERE p.tenant_id = ?
-    ORDER BY date(p.due_date) DESC, p.id DESC`;
-  db.all(sql, [id], (err, rows) => {
-    if (err) return res.status(500).json({ error: "Failed to fetch payment history" });
-    res.json({ payments: rows || [] });
+    SELECT u.id, u.name, u.email, u.phone,
+           u.emergency_name, u.emergency_phone,
+           r.room_number AS roomNumber, r.id AS roomId
+    FROM users u
+    LEFT JOIN rooms r ON u.room_id = r.id
+    WHERE u.id = ? AND u.role = 'tenant'
+  `;
+  db.get(sql, [id], (err, row) => {
+    if (err) {
+      console.error(err);
+      return res.status(500).json({ error: "Database error" });
+    }
+    if (!row) {
+      return res.status(404).json({ error: "ไม่พบผู้เช่า" });
+    }
+    res.json(row);
   });
 });
 
 
 /* ==== FINANCE_MVP: Aging endpoint ==== */
-app.get('/api/owner/aging', requireOwner, async (req, res) => {
+app.get("/api/owner/aging", requireOwner, async (req, res) => {
   try {
     // Set today's date to midnight for accurate day-diff calculation
     const today = new Date();
@@ -1771,7 +2076,7 @@ app.get('/api/owner/aging', requireOwner, async (req, res) => {
       );
     });
 
-    const buckets = { '0_30': [], '31_60': [], '61_90': [], '90_plus': [] };
+    const buckets = { "0_30": [], "31_60": [], "61_90": [], "90_plus": [] };
 
     for (const rec of rows) {
       if (!rec.due_date) continue; // Skip if there's no due date
@@ -1793,17 +2098,19 @@ app.get('/api/owner/aging', requireOwner, async (req, res) => {
         outstanding: Number(rec.amount || 0),
       };
 
-      if (days <= 30) buckets['0_30'].push(row);
-      else if (days <= 60) buckets['31_60'].push(row);
-      else if (days <= 90) buckets['61_90'].push(row);
-      else buckets['90_plus'].push(row);
+      if (days <= 30) buckets["0_30"].push(row);
+      else if (days <= 60) buckets["31_60"].push(row);
+      else if (days <= 90) buckets["61_90"].push(row);
+      else buckets["90_plus"].push(row);
     }
 
     res.json({ success: true, data: buckets });
   } catch (e) {
-    console.error('Aging report error:', e);
+    console.error("Aging report error:", e);
     // Send a generic error message to the client for security
-    res.status(500).json({ success: false, error: 'An internal server error occurred.' });
+    res
+      .status(500)
+      .json({ success: false, error: "An internal server error occurred." });
   }
 });
 
@@ -1820,7 +2127,7 @@ function ensureRoomTypesTable() {
 }
 ensureRoomTypesTable();
 // ===== Bookings table (lead จากฟอร์มจอง) =====
-function ensureBookingsTable(){
+function ensureBookingsTable() {
   const sql = `CREATE TABLE IF NOT EXISTS bookings (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at       TEXT DEFAULT (datetime('now')),
@@ -1849,116 +2156,208 @@ function ensureBookingsTable(){
 }
 ensureBookingsTable();
 // Ensure extra columns for bookings
-function ensureBookingsExtras(){
+function ensureBookingsExtras() {
   db.all("PRAGMA table_info(bookings)", (err, rows) => {
     if (err || !Array.isArray(rows)) return;
-    const cols = rows.map(r => r.name);
-    const addCol = (name, ddl) => { if (!cols.includes(name)) db.run(`ALTER TABLE bookings ADD COLUMN ${ddl}`); };
-    addCol('tenant_id', 'tenant_id INTEGER');
+    const cols = rows.map((r) => r.name);
+    const addCol = (name, ddl) => {
+      if (!cols.includes(name))
+        db.run(`ALTER TABLE bookings ADD COLUMN ${ddl}`);
+    };
+    addCol("tenant_id", "tenant_id INTEGER");
   });
 }
 ensureBookingsExtras();
 
-
-
 // GET current utility rates (latest)
 app.get("/api/owner/config/utility-rates", requireOwner, (req, res) => {
-  db.get("SELECT water_rate_per_unit AS water, electricity_rate_per_unit AS elec, other_rate_notes AS notes FROM utility_rates ORDER BY id DESC LIMIT 1", [], (err, row) => {
-    if (err) return res.status(500).json({ error: "DB error" });
-    if (!row) return res.json({ water: 18.0, elec: 8.0, notes: "" });
-    res.json(row);
-  });
+  db.get(
+    "SELECT water_rate_per_unit AS water, electricity_rate_per_unit AS elec, other_rate_notes AS notes FROM utility_rates ORDER BY id DESC LIMIT 1",
+    [],
+    (err, row) => {
+      if (err) return res.status(500).json({ error: "DB error" });
+      if (!row) return res.json({ water: 18.0, elec: 8.0, notes: "" });
+      res.json(row);
+    }
+  );
 });
 
 // Update utility rates (insert a new versioned row)
-app.post("/api/owner/config/utility-rates", requireOwner, express.json(), (req, res) => {
-  const { water, elec, notes } = req.body || {};
-  const w = Number(water), e = Number(elec);
-  if (!isFinite(w) || !isFinite(e)) return res.status(400).json({ error: "อัตราค่าน้ำ/ค่าไฟไม่ถูกต้อง" });
-  const sql = `INSERT INTO utility_rates (water_rate_per_unit, electricity_rate_per_unit, other_rate_notes) VALUES (?,?,?)`;
-  db.run(sql, [w, e, notes || null], function(err){
-    if (err) return res.status(500).json({ error: "DB error" });
-    res.json({ success: true, id: this.lastID });
-  });
-});
+app.post(
+  "/api/owner/config/utility-rates",
+  requireOwner,
+  express.json(),
+  (req, res) => {
+    const { water, elec, notes } = req.body || {};
+    const w = Number(water),
+      e = Number(elec);
+    if (!isFinite(w) || !isFinite(e))
+      return res.status(400).json({ error: "อัตราค่าน้ำ/ค่าไฟไม่ถูกต้อง" });
+    const sql = `INSERT INTO utility_rates (water_rate_per_unit, electricity_rate_per_unit, other_rate_notes) VALUES (?,?,?)`;
+    db.run(sql, [w, e, notes || null], function (err) {
+      if (err) return res.status(500).json({ error: "DB error" });
+      res.json({ success: true, id: this.lastID });
+    });
+  }
+);
 
 // CRUD room types
 app.get("/api/owner/config/room-types", requireOwner, (req, res) => {
-  db.all("SELECT id, key, label, base_rent, is_active FROM room_types ORDER BY id ASC", [], (err, rows) => {
-    if (err) return res.status(500).json({ error: "DB error" });
-    res.json({ types: rows });
-  });
+  db.all(
+    "SELECT id, key, label, base_rent, is_active FROM room_types ORDER BY id ASC",
+    [],
+    (err, rows) => {
+      if (err) return res.status(500).json({ error: "DB error" });
+      res.json({ types: rows });
+    }
+  );
 });
 
-app.post("/api/owner/config/room-types", requireOwner, express.json(), (req, res) => {
-  const { key, label, base_rent } = req.body || {};
-  if (!key || !label || !isFinite(Number(base_rent))) return res.status(400).json({ error: "ข้อมูลไม่ครบถ้วน" });
-  const sql = `INSERT INTO room_types (key, label, base_rent, is_active) VALUES (?,?,?,1)`;
-  db.run(sql, [String(key).toLowerCase(), String(label), Number(base_rent)], function(err){
-    if (err) return res.status(500).json({ error: "DB error, key อาจซ้ำ" });
-    res.status(201).json({ id: this.lastID });
-  });
-});
+app.post(
+  "/api/owner/config/room-types",
+  requireOwner,
+  express.json(),
+  (req, res) => {
+    const { key, label, base_rent } = req.body || {};
+    if (!key || !label || !isFinite(Number(base_rent)))
+      return res.status(400).json({ error: "ข้อมูลไม่ครบถ้วน" });
+    const sql = `INSERT INTO room_types (key, label, base_rent, is_active) VALUES (?,?,?,1)`;
+    db.run(
+      sql,
+      [String(key).toLowerCase(), String(label), Number(base_rent)],
+      function (err) {
+        if (err) return res.status(500).json({ error: "DB error, key อาจซ้ำ" });
+        res.status(201).json({ id: this.lastID });
+      }
+    );
+  }
+);
 
 app.post("/api/owner/bookings/:id/convert", requireOwner, (req, res) => {
   const id = parseInt(req.params.id, 10);
-  if (!id) return res.status(400).json({ success:false, error:"invalid_id" });
+  if (!id) return res.status(400).json({ success: false, error: "invalid_id" });
 
   db.get("SELECT * FROM bookings WHERE id = ?", [id], (err, b) => {
-    if (err) return res.status(500).json({ success:false, error:"db_error" });
-    if (!b)  return res.status(404).json({ success:false, error:"not_found" });
-    if (b.tenant_id) return res.json({ success:true, tenantId: b.tenant_id, alreadyConverted: true });
+    if (err) return res.status(500).json({ success: false, error: "db_error" });
+    if (!b) return res.status(404).json({ success: false, error: "not_found" });
+    if (b.tenant_id)
+      return res.json({
+        success: true,
+        tenantId: b.tenant_id,
+        alreadyConverted: true,
+      });
 
     // generate temp password
-    const tempPass = ("bk" + String(id) + Math.random().toString(36).slice(2,8)).toLowerCase();
+    const tempPass = (
+      "bk" +
+      String(id) +
+      Math.random().toString(36).slice(2, 8)
+    ).toLowerCase();
 
     const doCreate = (roomId) => {
       // check email duplicate
-      db.get("SELECT id FROM users WHERE LOWER(email)=LOWER(?)", [b.email], (e1, ex) => {
-        if (e1) return res.status(500).json({ success:false, error:"db_check_email" });
-        if (ex)  return res.status(409).json({ success:false, error:"email_in_use" });
+      db.get(
+        "SELECT id FROM users WHERE LOWER(email)=LOWER(?)",
+        [b.email],
+        (e1, ex) => {
+          if (e1)
+            return res
+              .status(500)
+              .json({ success: false, error: "db_check_email" });
+          if (ex)
+            return res
+              .status(409)
+              .json({ success: false, error: "email_in_use" });
 
-        const hashed = hashPassword(tempPass);
-        db.serialize(() => {
-          db.run("BEGIN");
-          db.run("INSERT INTO users (name, email, phone, password, role) VALUES (?,?,?,?, 'tenant')",
-            [b.full_name, b.email, b.phone, hashed],
-            function (e2) {
-              if (e2) { db.run("ROLLBACK"); return res.status(500).json({ success:false, error:"insert_user" }); }
-              const newTenantId = this.lastID;
-              const afterUser = () => {
-                // update booking
-                const note = (b.staff_note ? b.staff_note + "\n" : "") + `converted -> tenant_id=${newTenantId}`;
-                db.run("UPDATE bookings SET status='converted', tenant_id=?, staff_note=?, updated_at=datetime('now') WHERE id=?",
-                  [newTenantId, note, id], function (e4) {
-                    if (e4) { db.run("ROLLBACK"); return res.status(500).json({ success:false, error:"update_booking" }); }
-                    db.run("COMMIT");
-                    res.json({ success:true, tenantId:newTenantId, tempPassword: tempPass, roomAssigned: !!roomId });
-                  });
-              };
-              if (roomId) {
-                // assign room to user and mark occupied
-                db.run("UPDATE users SET room_id=? WHERE id=?", [roomId, newTenantId], function (e3) {
-                  if (e3) { db.run("ROLLBACK"); return res.status(500).json({ success:false, error:"assign_room" }); }
-                  db.run("UPDATE rooms SET status='occupied' WHERE id=?", [roomId], function (e3b) {
-                    if (e3b) { db.run("ROLLBACK"); return res.status(500).json({ success:false, error:"occupy_room" }); }
-                    afterUser();
-                  });
-                });
-              } else {
-                afterUser();
+          const hashed = hashPassword(tempPass);
+          db.serialize(() => {
+            db.run("BEGIN");
+            db.run(
+              "INSERT INTO users (name, email, phone, password, role) VALUES (?,?,?,?, 'tenant')",
+              [b.full_name, b.email, b.phone, hashed],
+              function (e2) {
+                if (e2) {
+                  db.run("ROLLBACK");
+                  return res
+                    .status(500)
+                    .json({ success: false, error: "insert_user" });
+                }
+                const newTenantId = this.lastID;
+                const afterUser = () => {
+                  // update booking
+                  const note =
+                    (b.staff_note ? b.staff_note + "\n" : "") +
+                    `converted -> tenant_id=${newTenantId}`;
+                  db.run(
+                    "UPDATE bookings SET status='converted', tenant_id=?, staff_note=?, updated_at=datetime('now') WHERE id=?",
+                    [newTenantId, note, id],
+                    function (e4) {
+                      if (e4) {
+                        db.run("ROLLBACK");
+                        return res
+                          .status(500)
+                          .json({ success: false, error: "update_booking" });
+                      }
+                      db.run("COMMIT");
+                      res.json({
+                        success: true,
+                        tenantId: newTenantId,
+                        tempPassword: tempPass,
+                        roomAssigned: !!roomId,
+                      });
+                    }
+                  );
+                };
+                if (roomId) {
+                  // assign room to user and mark occupied
+                  db.run(
+                    "UPDATE users SET room_id=? WHERE id=?",
+                    [roomId, newTenantId],
+                    function (e3) {
+                      if (e3) {
+                        db.run("ROLLBACK");
+                        return res
+                          .status(500)
+                          .json({ success: false, error: "assign_room" });
+                      }
+                      db.run(
+                        "UPDATE rooms SET status='occupied' WHERE id=?",
+                        [roomId],
+                        function (e3b) {
+                          if (e3b) {
+                            db.run("ROLLBACK");
+                            return res
+                              .status(500)
+                              .json({ success: false, error: "occupy_room" });
+                          }
+                          afterUser();
+                        }
+                      );
+                    }
+                  );
+                } else {
+                  afterUser();
+                }
               }
-            });
-        });
-      });
+            );
+          });
+        }
+      );
     };
 
     // resolve room id if room_no provided and available
     if (b.room_no) {
-      db.get("SELECT id FROM rooms WHERE room_number = ? AND status = 'available' LIMIT 1", [b.room_no], (eR, room) => {
-        if (eR) return res.status(500).json({ success:false, error:"db_room_lookup" });
-        doCreate(room ? room.id : null);
-      });
+      db.get(
+        "SELECT id FROM rooms WHERE room_number = ? AND status = 'available' LIMIT 1",
+        [b.room_no],
+        (eR, room) => {
+          if (eR)
+            return res
+              .status(500)
+              .json({ success: false, error: "db_room_lookup" });
+          doCreate(room ? room.id : null);
+        }
+      );
     } else {
       doCreate(null);
     }
@@ -1969,10 +2368,15 @@ app.get("/api/owner/bookings", requireOwner, (req, res) => {
   const { status = "all", q = "" } = req.query;
   const where = [];
   const params = [];
-  if (status && status !== "all") { where.push("status = ?"); params.push(status); }
+  if (status && status !== "all") {
+    where.push("status = ?");
+    params.push(status);
+  }
   if (q) {
-    where.push("(full_name LIKE ? OR phone LIKE ? OR email LIKE ? OR room_type LIKE ?)");
-    params.push(`%${q}%`,`%${q}%`,`%${q}%`,`%${q}%`);
+    where.push(
+      "(full_name LIKE ? OR phone LIKE ? OR email LIKE ? OR room_type LIKE ?)"
+    );
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   const sql = `
     SELECT * FROM bookings
@@ -1982,31 +2386,43 @@ app.get("/api/owner/bookings", requireOwner, (req, res) => {
   db.all(sql, params, (err, rows) => {
     if (err) {
       console.error("Query bookings error:", err);
-      return res.status(500).json({ success:false, error:"db_query_failed" });
+      return res.status(500).json({ success: false, error: "db_query_failed" });
     }
-    res.json({ success:true, data: rows });
+    res.json({ success: true, data: rows });
   });
 });
 
 // Owner: update booking
 app.patch("/api/owner/bookings/:id", requireOwner, (req, res) => {
-  const id = parseInt(req.params.id,10);
+  const id = parseInt(req.params.id, 10);
   const { status, staff_note, scheduled_at } = req.body || {};
   const fields = [];
   const params = [];
-  if (status)       { fields.push("status = ?");       params.push(status); }
-  if (staff_note!=null){ fields.push("staff_note = ?");   params.push(String(staff_note)); }
-  if (scheduled_at) { fields.push("scheduled_at = ?"); params.push(String(scheduled_at)); }
-  if (!fields.length) return res.status(400).json({ success:false, error:"nothing_to_update" });
+  if (status) {
+    fields.push("status = ?");
+    params.push(status);
+  }
+  if (staff_note != null) {
+    fields.push("staff_note = ?");
+    params.push(String(staff_note));
+  }
+  if (scheduled_at) {
+    fields.push("scheduled_at = ?");
+    params.push(String(scheduled_at));
+  }
+  if (!fields.length)
+    return res.status(400).json({ success: false, error: "nothing_to_update" });
   fields.push("updated_at = datetime('now')");
   const sql = `UPDATE bookings SET ${fields.join(", ")} WHERE id = ?`;
   params.push(id);
-  db.run(sql, params, function(err){
+  db.run(sql, params, function (err) {
     if (err) {
       console.error("Update booking error:", err);
-      return res.status(500).json({ success:false, error:"db_update_failed" });
+      return res
+        .status(500)
+        .json({ success: false, error: "db_update_failed" });
     }
-    res.json({ success:true, changed: this.changes });
+    res.json({ success: true, changed: this.changes });
   });
 });
 
@@ -2014,10 +2430,15 @@ app.get("/api/owner/bookings", requireOwner, (req, res) => {
   const { status = "all", q = "" } = req.query;
   const where = [];
   const params = [];
-  if (status && status !== "all") { where.push("status = ?"); params.push(status); }
+  if (status && status !== "all") {
+    where.push("status = ?");
+    params.push(status);
+  }
   if (q) {
-    where.push("(full_name LIKE ? OR phone LIKE ? OR email LIKE ? OR room_type LIKE ?)");
-    params.push(`%${q}%`,`%${q}%`,`%${q}%`,`%${q}%`);
+    where.push(
+      "(full_name LIKE ? OR phone LIKE ? OR email LIKE ? OR room_type LIKE ?)"
+    );
+    params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
   }
   const sql = `
     SELECT * FROM bookings
@@ -2027,141 +2448,239 @@ app.get("/api/owner/bookings", requireOwner, (req, res) => {
   db.all(sql, params, (err, rows) => {
     if (err) {
       console.error("Query bookings error:", err);
-      return res.status(500).json({ success:false, error:"db_query_failed" });
+      return res.status(500).json({ success: false, error: "db_query_failed" });
     }
-    res.json({ success:true, data: rows });
+    res.json({ success: true, data: rows });
   });
 });
 
 // Owner: update booking
 app.patch("/api/owner/bookings/:id", requireOwner, (req, res) => {
-  const id = parseInt(req.params.id,10);
+  const id = parseInt(req.params.id, 10);
   const { status, staff_note, scheduled_at } = req.body || {};
   const fields = [];
   const params = [];
-  if (status)       { fields.push("status = ?");       params.push(status); }
-  if (staff_note!=null){ fields.push("staff_note = ?");   params.push(String(staff_note)); }
-  if (scheduled_at) { fields.push("scheduled_at = ?"); params.push(String(scheduled_at)); }
-  if (!fields.length) return res.status(400).json({ success:false, error:"nothing_to_update" });
+  if (status) {
+    fields.push("status = ?");
+    params.push(status);
+  }
+  if (staff_note != null) {
+    fields.push("staff_note = ?");
+    params.push(String(staff_note));
+  }
+  if (scheduled_at) {
+    fields.push("scheduled_at = ?");
+    params.push(String(scheduled_at));
+  }
+  if (!fields.length)
+    return res.status(400).json({ success: false, error: "nothing_to_update" });
   fields.push("updated_at = datetime('now')");
   const sql = `UPDATE bookings SET ${fields.join(", ")} WHERE id = ?`;
   params.push(id);
-  db.run(sql, params, function(err){
+  db.run(sql, params, function (err) {
     if (err) {
       console.error("Update booking error:", err);
-      return res.status(500).json({ success:false, error:"db_update_failed" });
+      return res
+        .status(500)
+        .json({ success: false, error: "db_update_failed" });
     }
-    res.json({ success:true, changed: this.changes });
+    res.json({ success: true, changed: this.changes });
   });
 });
 
-app.put("/api/owner/config/room-types/:id", requireOwner, express.json(), (req, res) => {
-  const { id } = req.params;
-  const { key, label, base_rent, is_active } = req.body || {};
-  const sql = `UPDATE room_types SET 
+app.put(
+  "/api/owner/config/room-types/:id",
+  requireOwner,
+  express.json(),
+  (req, res) => {
+    const { id } = req.params;
+    const { key, label, base_rent, is_active } = req.body || {};
+    const sql = `UPDATE room_types SET 
     key = COALESCE(?, key),
     label = COALESCE(?, label),
     base_rent = COALESCE(?, base_rent),
     is_active = COALESCE(?, is_active)
   WHERE id = ?`;
-  db.run(sql, [
-    key ? String(key).toLowerCase() : null,
-    label ?? null,
-    isFinite(Number(base_rent)) ? Number(base_rent) : null,
-    typeof is_active === 'number' ? is_active : null,
-    id
-  ], function(err){
-    if (err) return res.status(500).json({ error: "DB error" });
-    if (this.changes === 0) return res.status(404).json({ error: "ไม่พบรายการ" });
-    res.json({ success: true });
-  });
-});
+    db.run(
+      sql,
+      [
+        key ? String(key).toLowerCase() : null,
+        label ?? null,
+        isFinite(Number(base_rent)) ? Number(base_rent) : null,
+        typeof is_active === "number" ? is_active : null,
+        id,
+      ],
+      function (err) {
+        if (err) return res.status(500).json({ error: "DB error" });
+        if (this.changes === 0)
+          return res.status(404).json({ error: "ไม่พบรายการ" });
+        res.json({ success: true });
+      }
+    );
+  }
+);
 
 app.delete("/api/owner/config/room-types/:id", requireOwner, (req, res) => {
   const { id } = req.params;
-  db.run("UPDATE room_types SET is_active = 0 WHERE id = ?", [id], function(err){
-    if (err) return res.status(500).json({ error: "DB error" });
-    if (this.changes === 0) return res.status(404).json({ error: "ไม่พบรายการ" });
-    res.json({ success: true });
-  });
+  db.run(
+    "UPDATE room_types SET is_active = 0 WHERE id = ?",
+    [id],
+    function (err) {
+      if (err) return res.status(500).json({ error: "DB error" });
+      if (this.changes === 0)
+        return res.status(404).json({ error: "ไม่พบรายการ" });
+      res.json({ success: true });
+    }
+  );
 });
 
 // Approvals: reject payment with reason
-app.post("/api/owner/payments/:id/reject", requireOwner, express.json(), (req, res) => {
-  const { id } = req.params;
-  const { reason } = req.body || {};
-  const sql = `UPDATE payments SET status='unpaid', note = COALESCE(?, note) WHERE id = ?`;
-  db.run(sql, [reason || 'Rejected by owner', id], function(err){
-    if (err) return res.status(500).json({ error: "Failed to reject payment" });
-    if (this.changes === 0) return res.status(404).json({ error: "Payment not found" });
-    // audit log (optional table exists)
-    db.run("INSERT INTO payment_audits (payment_id, action, details, created_at) VALUES (?,?,?,CURRENT_TIMESTAMP)", [id, 'reject', reason || null], ()=>{});
-    res.json({ success: true });
-  });
-});
+app.post(
+  "/api/owner/payments/:id/reject",
+  requireOwner,
+  express.json(),
+  (req, res) => {
+    const { id } = req.params;
+    const { reason } = req.body || {};
+    const sql = `UPDATE payments SET status='unpaid', note = COALESCE(?, note) WHERE id = ?`;
+    db.run(sql, [reason || "Rejected by owner", id], function (err) {
+      if (err)
+        return res.status(500).json({ error: "Failed to reject payment" });
+      if (this.changes === 0)
+        return res.status(404).json({ error: "Payment not found" });
+      // audit log (optional table exists)
+      db.run(
+        "INSERT INTO payment_audits (payment_id, action, details, created_at) VALUES (?,?,?,CURRENT_TIMESTAMP)",
+        [id, "reject", reason || null],
+        () => {}
+      );
+      res.json({ success: true });
+    });
+  }
+);
 
 // Simple reports summary
 app.get("/api/owner/reports/summary", requireOwner, (req, res) => {
   const out = {};
-  db.get("SELECT COUNT(*) AS total, SUM(CASE WHEN tenant_id IS NULL THEN 0 ELSE 1 END) AS occupied FROM rooms", [], (e, row) => {
-    if (e) return res.status(500).json({ error: "DB error" });
-    out.rooms = row || { total: 0, occupied: 0 };
-    db.all(`SELECT strftime('%Y-%m', COALESCE(paid_date,due_date)) as ym, SUM(amount) as revenue 
-            FROM payments WHERE status='paid' GROUP BY ym ORDER BY ym DESC LIMIT 12`, [], (e2, rows) => {
-      if (e2) return res.status(500).json({ error: "DB error" });
-      out.revenue = rows || [];
-      res.json(out);
-    });
-  });
+  db.get(
+    "SELECT COUNT(*) AS total, SUM(CASE WHEN tenant_id IS NULL THEN 0 ELSE 1 END) AS occupied FROM rooms",
+    [],
+    (e, row) => {
+      if (e) return res.status(500).json({ error: "DB error" });
+      out.rooms = row || { total: 0, occupied: 0 };
+      db.all(
+        `SELECT strftime('%Y-%m', COALESCE(paid_date,due_date)) as ym, SUM(amount) as revenue 
+            FROM payments WHERE status='paid' GROUP BY ym ORDER BY ym DESC LIMIT 12`,
+        [],
+        (e2, rows) => {
+          if (e2) return res.status(500).json({ error: "DB error" });
+          out.revenue = rows || [];
+          res.json(out);
+        }
+      );
+    }
+  );
 });
-
 
 // ===== Move-in / Move-out =====
 app.post("/api/owner/move-in", requireOwner, express.json(), (req, res) => {
   const { tenant_id, room_id, start_date, end_date } = req.body || {};
-  if (!tenant_id || !room_id || !start_date || !end_date) return res.status(400).json({ error: "ข้อมูลไม่ครบ" });
+  if (!tenant_id || !room_id || !start_date || !end_date)
+    return res.status(400).json({ error: "ข้อมูลไม่ครบ" });
   db.serialize(() => {
     db.run("BEGIN");
-    db.run(`INSERT INTO leases (room_id, tenant_id, start_date, end_date, status) VALUES (?,?,?,?, 'active')`, 
-      [room_id, tenant_id, start_date, end_date], function(err){
-        if (err) { db.run("ROLLBACK"); return res.status(500).json({ error: "สร้างสัญญาไม่สำเร็จ" }); }
+    db.run(
+      `INSERT INTO leases (room_id, tenant_id, start_date, end_date, status) VALUES (?,?,?,?, 'active')`,
+      [room_id, tenant_id, start_date, end_date],
+      function (err) {
+        if (err) {
+          db.run("ROLLBACK");
+          return res.status(500).json({ error: "สร้างสัญญาไม่สำเร็จ" });
+        }
         const leaseId = this.lastID;
-        db.run(`UPDATE users SET room_id = ? WHERE id = ? AND role='tenant'`, [room_id, tenant_id], function(e1){
-          if (e1) { db.run("ROLLBACK"); return res.status(500).json({ error: "อัปเดตผู้เช่าไม่สำเร็จ" }); }
-          db.run(`UPDATE rooms SET status='occupied', tenant_id=? WHERE id=?`, [tenant_id, room_id], function(e2){
-            if (e2) { db.run("ROLLBACK"); return res.status(500).json({ error: "อัปเดตห้องไม่สำเร็จ" }); }
-            db.run("COMMIT");
-            res.json({ success: true, leaseId });
-          });
-        });
-      });
+        db.run(
+          `UPDATE users SET room_id = ? WHERE id = ? AND role='tenant'`,
+          [room_id, tenant_id],
+          function (e1) {
+            if (e1) {
+              db.run("ROLLBACK");
+              return res.status(500).json({ error: "อัปเดตผู้เช่าไม่สำเร็จ" });
+            }
+            db.run(
+              `UPDATE rooms SET status='occupied', tenant_id=? WHERE id=?`,
+              [tenant_id, room_id],
+              function (e2) {
+                if (e2) {
+                  db.run("ROLLBACK");
+                  return res.status(500).json({ error: "อัปเดตห้องไม่สำเร็จ" });
+                }
+                db.run("COMMIT");
+                res.json({ success: true, leaseId });
+              }
+            );
+          }
+        );
+      }
+    );
   });
 });
 
 app.post("/api/owner/move-out", requireOwner, express.json(), (req, res) => {
   const { lease_id, note } = req.body || {};
   if (!lease_id) return res.status(400).json({ error: "ต้องระบุ lease_id" });
-  db.get(`SELECT l.id, l.room_id, l.tenant_id FROM leases l WHERE l.id = ? AND l.status='active'`, [lease_id], (err, row) => {
-    if (err) return res.status(500).json({ error: "DB error" });
-    if (!row) return res.status(404).json({ error: "ไม่พบสัญญา active" });
-    db.serialize(()=>{
-      db.run("BEGIN");
-      db.run(`UPDATE leases SET status='closed', end_date = COALESCE(end_date, DATE('now')) WHERE id=?`, [lease_id], function(e1){
-        if (e1) { db.run("ROLLBACK"); return res.status(500).json({ error: "ปิดสัญญาไม่สำเร็จ" }); }
-        db.run(`UPDATE users SET room_id = NULL WHERE id = ? AND role='tenant'`, [row.tenant_id], function(e2){
-          if (e2) { db.run("ROLLBACK"); return res.status(500).json({ error: "อัปเดตผู้เช่าไม่สำเร็จ" }); }
-          db.run(`UPDATE rooms SET status='vacant', tenant_id=NULL WHERE id=?`, [row.room_id], function(e3){
-            if (e3) { db.run("ROLLBACK"); return res.status(500).json({ error: "อัปเดตห้องไม่สำเร็จ" }); }
-            db.run(`INSERT INTO messages (tenant_id, message, created_at) VALUES (?,?, CURRENT_TIMESTAMP)`, [row.tenant_id, note || 'move-out'], ()=>{});
-            db.run("COMMIT");
-            res.json({ success: true });
-          });
-        });
+  db.get(
+    `SELECT l.id, l.room_id, l.tenant_id FROM leases l WHERE l.id = ? AND l.status='active'`,
+    [lease_id],
+    (err, row) => {
+      if (err) return res.status(500).json({ error: "DB error" });
+      if (!row) return res.status(404).json({ error: "ไม่พบสัญญา active" });
+      db.serialize(() => {
+        db.run("BEGIN");
+        db.run(
+          `UPDATE leases SET status='closed', end_date = COALESCE(end_date, DATE('now')) WHERE id=?`,
+          [lease_id],
+          function (e1) {
+            if (e1) {
+              db.run("ROLLBACK");
+              return res.status(500).json({ error: "ปิดสัญญาไม่สำเร็จ" });
+            }
+            db.run(
+              `UPDATE users SET room_id = NULL WHERE id = ? AND role='tenant'`,
+              [row.tenant_id],
+              function (e2) {
+                if (e2) {
+                  db.run("ROLLBACK");
+                  return res
+                    .status(500)
+                    .json({ error: "อัปเดตผู้เช่าไม่สำเร็จ" });
+                }
+                db.run(
+                  `UPDATE rooms SET status='vacant', tenant_id=NULL WHERE id=?`,
+                  [row.room_id],
+                  function (e3) {
+                    if (e3) {
+                      db.run("ROLLBACK");
+                      return res
+                        .status(500)
+                        .json({ error: "อัปเดตห้องไม่สำเร็จ" });
+                    }
+                    db.run(
+                      `INSERT INTO messages (tenant_id, message, created_at) VALUES (?,?, CURRENT_TIMESTAMP)`,
+                      [row.tenant_id, note || "move-out"],
+                      () => {}
+                    );
+                    db.run("COMMIT");
+                    res.json({ success: true });
+                  }
+                );
+              }
+            );
+          }
+        );
       });
-    });
-  });
+    }
+  );
 });
-
 
 // === Public: room availability (by type) ===
 app.get('/api/public/room-availability', (req, res) => {
@@ -2171,16 +2690,24 @@ app.get('/api/public/room-availability', (req, res) => {
            SUM(CASE WHEN u.id IS NULL THEN 1 ELSE 0 END) AS vacant
     FROM rooms r
     LEFT JOIN users u ON u.room_id = r.id AND u.role = 'tenant'
-    WHERE r.type IN ('ห้องแอร์','ห้องแอร์บิวท์อิน')
     GROUP BY r.type
   `;
   db.all(sql, [], (err, rows) => {
     if (err) return res.status(500).json({ error: 'DB error' });
-    const byType = Object.fromEntries((rows || []).map(r => [r.type, { total: Number(r.total)||0, vacant: Number(r.vacant)||0 }]));
-    const mapKey = (label) => (label === 'ห้องแอร์บิวท์อิน' ? 'air_built_in' : (label === 'ห้องแอร์' ? 'air' : label));
+ 
     const result = { air: { total: 0, vacant: 0 }, air_built_in: { total: 0, vacant: 0 } };
-    for (const [label, counts] of Object.entries(byType)) result[mapKey(label)] = counts;
+    (rows || []).forEach(r => {
+      const s = String(r.type || '').toLowerCase();
+      // จับทุกสกุลของ "บิวท์/บิ้ว/built"
+      const key =
+        /บิว|บิ้ว|built/.test(s) ? 'air_built_in' :
+        /แอร์|air/.test(s)      ? 'air' :
+        null;
+      if (key) {
+        result[key].total  += Number(r.total)  || 0;
+        result[key].vacant += Number(r.vacant) || 0;
+      }
+    });
     res.json(result);
   });
 });
-

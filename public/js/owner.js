@@ -159,7 +159,8 @@ async function fetchContractsFromAPI() {
         const tdStart  = document.createElement("td");
         const tdEnd    = document.createElement("td");
         const tdStatus = document.createElement("td");
-                const tdAction = document.createElement("td");
+        const tdAction = document.createElement("td");
+
 
         tdRoom.textContent   = contract.room_number;
         tdTenant.textContent = contract.tenant_name;
@@ -218,7 +219,13 @@ async function fetchTenantsFromAPI() {
       const tdRoom   = document.createElement("td");
       const tdTenant = document.createElement("td");
       const tdPhone  = document.createElement("td");
-            const tdAction = document.createElement("td");
+      const tdAction = document.createElement("td");
+      const tdEmerName  = document.createElement("td");
+      const tdEmerPhone = document.createElement("td");
+
+      tdEmerName.textContent  = safeText(t.emergency_name || "-");
+      tdEmerPhone.textContent = safeText(t.emergency_phone || "-");
+
 
       tdRoom.textContent   = safeText(t.roomNumber || "-");
       tdTenant.textContent = safeText(t.name);
@@ -233,7 +240,7 @@ async function fetchTenantsFromAPI() {
         <button class="icon-btn delete-tenant"  title="ลบผู้เช่า"   data-id="${t.id}"><i class="fa-solid fa-trash"></i></button>
       `;
 
-      tr.append(tdRoom, tdTenant, tdPhone, tdAction);
+      tr.append(tdRoom, tdTenant, tdPhone, tdEmerName, tdEmerPhone, tdAction);
       tbody.appendChild(tr);
     });
 
@@ -804,6 +811,7 @@ const addTenantModal = document.getElementById("add-tenant-modal");
 const closeAddTenantBtn = document.querySelector("[data-close-add-tenant]");
 const addTenantForm = document.getElementById("add-tenant-form");
 const addTenantRoomSelect = document.getElementById("add-tenant-room");
+
 
 // เปิดโมดอล + โหลดห้องว่าง
 if (addTenantBtn && addTenantModal) {
@@ -1397,6 +1405,9 @@ function openEditTenantModal(id) {
         editTenantForm.querySelector('input[name="name"]').value = data.name || "";
         editTenantForm.querySelector('input[name="email"]').value = data.email || "";
         editTenantForm.querySelector('input[name="phone"]').value = data.phone || "";
+        editTenantForm.querySelector('input[name="emergency_name"]').value = data.emergency_name || "";
+        editTenantForm.querySelector('input[name="emergency_phone"]').value = data.emergency_phone || "";
+
       } else {
         alert("ไม่พบข้อมูลผู้เช่า");
       }
